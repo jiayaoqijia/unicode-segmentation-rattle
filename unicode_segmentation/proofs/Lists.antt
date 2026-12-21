@@ -1,0 +1,96 @@
+-- Copyright 2026 The unicode-segmentation-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The iterators stand for the lists that the contracts name.
+from RattleGenerated.Prelude use ThisTarget
+mod Lists ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.unicode_segmentation.crate.needs use
+    graphemes-impl-Graphemes-a-new-returns-goal,
+    graphemes-impl-GraphemeIndices-a-new-returns-goal,
+    words-impl-UWordBounds-a-new-returns-goal,
+    words-impl-UWordBoundIndices-a-new-returns-goal,
+    words-impl-UnicodeWords-a-new-returns-goal,
+    words-impl-UnicodeWordIndices-a-new-returns-goal,
+    sentences-impl-USentenceBounds-a-new-returns-goal,
+    sentences-impl-USentenceBoundIndices-a-new-returns-goal,
+    sentences-impl-UnicodeSentences-a-new-returns-goal,
+    pieces-impl-Pieces-a-RULES-size_hint-returns-clause-least-goal,
+    pieces-impl-Pieces-a-RULES-size_hint-returns-clause-most-goal
+from Rattle.unicode_segmentation.specs use graphemes, has_alphanumeric, only_with, sentence_bounds, texts, word_bounds
+from Rattle.unicode_segmentation.specs.Laws.Listing use
+    graphemes_at_first, joined-texts, left_count, only_with-append, sentences_at_first, texts-append, texts-numbered,
+    words_at_first
+from native.List use length
+from std.List use List, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use some_inj
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+from std.Bool use false, true
+
+pub graphemes-impl-Graphemes-a-new-returns {𝓁} : graphemes-impl-Graphemes-a-new-returns-goal {𝓁}
+graphemes-impl-Graphemes-a-new-returns known =
+    let it = known.new.ensures.value ∙ graphemes_at_first known.args.is_extended known.args.text.now in
+    ap texts it ∙ texts-numbered 0 (graphemes known.args.is_extended known.args.text.now)
+
+pub graphemes-impl-GraphemeIndices-a-new-returns {𝓁} : graphemes-impl-GraphemeIndices-a-new-returns-goal {𝓁}
+graphemes-impl-GraphemeIndices-a-new-returns known =
+    let it = known.new.ensures.value ∙ graphemes_at_first known.args.is_extended known.args.text.now in
+    it
+
+pub words-impl-UWordBounds-a-new-returns {𝓁} : words-impl-UWordBounds-a-new-returns-goal {𝓁}
+words-impl-UWordBounds-a-new-returns known =
+    let it = known.new.ensures.value ∙ words_at_first known.args.text.now in
+    ap texts it ∙ texts-numbered 0 (word_bounds known.args.text.now)
+
+pub words-impl-UWordBoundIndices-a-new-returns {𝓁} : words-impl-UWordBoundIndices-a-new-returns-goal {𝓁}
+words-impl-UWordBoundIndices-a-new-returns known =
+    let it = known.new.ensures.value ∙ words_at_first known.args.text.now in
+    it
+
+pub words-impl-UnicodeWords-a-new-returns {𝓁} : words-impl-UnicodeWords-a-new-returns-goal {𝓁}
+words-impl-UnicodeWords-a-new-returns known =
+    let it = known.new.ensures.value ∙ words_at_first known.args.text.now in
+    ap (λ it. texts (only_with has_alphanumeric it)) it
+
+pub words-impl-UnicodeWordIndices-a-new-returns {𝓁} : words-impl-UnicodeWordIndices-a-new-returns-goal {𝓁}
+words-impl-UnicodeWordIndices-a-new-returns known =
+    let it = known.new.ensures.value ∙ words_at_first known.args.text.now in
+    ap (only_with has_alphanumeric) it
+
+pub sentences-impl-USentenceBounds-a-new-returns {𝓁} : sentences-impl-USentenceBounds-a-new-returns-goal {𝓁}
+sentences-impl-USentenceBounds-a-new-returns known =
+    let it = known.new.ensures.value ∙ sentences_at_first known.args.text.now in
+    ap texts it ∙ texts-numbered 0 (sentence_bounds known.args.text.now)
+
+pub sentences-impl-USentenceBoundIndices-a-new-returns {𝓁} : sentences-impl-USentenceBoundIndices-a-new-returns-goal {𝓁}
+sentences-impl-USentenceBoundIndices-a-new-returns known =
+    let it = known.new.ensures.value ∙ sentences_at_first known.args.text.now in
+    it
+
+pub sentences-impl-UnicodeSentences-a-new-returns {𝓁} : sentences-impl-UnicodeSentences-a-new-returns-goal {𝓁}
+sentences-impl-UnicodeSentences-a-new-returns known =
+    let it = known.new.ensures.value ∙ sentences_at_first known.args.text.now in
+    ap (λ it. texts (only_with has_alphanumeric it)) it
+
+pub pieces-impl-Pieces-a-RULES-size_hint-returns-clause-least {𝓁} : pieces-impl-Pieces-a-RULES-size_hint-returns-clause-least-goal {𝓁}
+pieces-impl-Pieces-a-RULES-size_hint-returns-clause-least g known =
+    let self = known.fields_of-self in
+    let inv = known.invariant_of-self in
+    let of = left_count g.RULES self.is_extended self.text.now self.start self.end inv.good inv.range in
+    let same = ap length self.is in
+    elim known.if-bytes-eq0.branch [
+      inl way ↦ omega only way.value-is
+    | inr way ↦
+        let some = of.1 (omega only (known.bytes.is, way.if-bytes-eq0.is)) in
+        omega only (way.value-is, same, some)
+    ]
+
+pub pieces-impl-Pieces-a-RULES-size_hint-returns-clause-most {𝓁} : pieces-impl-Pieces-a-RULES-size_hint-returns-clause-most-goal {𝓁}
+pieces-impl-Pieces-a-RULES-size_hint-returns-clause-most g known most is =
+    let self = known.fields_of-self in
+    let inv = known.invariant_of-self in
+    let of = left_count g.RULES self.is_extended self.text.now self.start self.end inv.good inv.range in
+    let same = ap length self.is in
+    omega only (same, of.0, known.bytes.is, some_inj.0 is)

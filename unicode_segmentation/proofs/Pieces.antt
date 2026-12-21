@@ -1,0 +1,229 @@
+-- Copyright 2026 The unicode-segmentation-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Taking pieces from the front and from the back.
+from RattleGenerated.Prelude use ThisTarget
+mod Pieces ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Str use IsBoundary, IsRange, between
+from Rattle.core.specs.Text.Utf8 use IsFirst, IsLast, IsUtf8, Takes, encode_all
+from Rattle.unicode_segmentation.crate.needs use
+    pieces-impl-Pieces-a-RULES-as_str-returns-goal, pieces-impl-Pieces-a-RULES-is_empty-returns-goal,
+    pieces-impl-Pieces-a-RULES-new-invariant_of-result-goal,
+    pieces-impl-Pieces-a-RULES-take_first-prove-goal,
+    pieces-impl-Pieces-a-RULES-take_first-returns-then-start-end-clause-none-goal,
+    pieces-impl-Pieces-a-RULES-take_last-back-init-goal, pieces-impl-Pieces-a-RULES-take_last-back-preserved-goal,
+    pieces-impl-Pieces-a-RULES-take_last-index-in-None-requires-goal,
+    pieces-impl-Pieces-a-RULES-take_last-index-later-in-Some-requires-goal,
+    pieces-impl-Pieces-a-RULES-take_last-prove-goal,
+    pieces-impl-Pieces-a-RULES-take_last-returns-then-start-end-clause-none-goal
+from Rattle.unicode_segmentation.crate.proofs.Running use read_first
+from Rattle.unicode_segmentation.specs.Cutting use GoesBack, IsVerdict, Knows, left, marks, pushed, text_of
+from Rattle.unicode_segmentation.specs.Laws.Placing use TakesFirst, TakesLast
+from Rattle.unicode_segmentation.specs.Laws.Taking use
+    AtPlace, at_place, goes_on_back, judged_there, left_none, left_text, starts_back, stops_back, takes_a_first,
+    verdict_there
+from native.Bool use eqb
+from native.List use drop, get_elem?, get_elem?-eq-none, length, take
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+use Rattle.unicode_segmentation.crate.proofs.Rules as rules
+
+-- What the iterator over the characters gave from the back is the text's last character.
+read_last : {old text new : List ℕ} {it : Option ℕ} {c : ℕ} → old ≡ text → Takes IsLast old it new → it ≡ some c →
+    IsLast text c new
+read_last {old} {text} {new} {it} {c} same took is =
+    subst (λ it. IsLast it c new) same (subst (λ it. Takes IsLast old it new) is took)
+
+or_true : (a b : Bool) → b ≡ true → true ≡ (a || b)
+or_true true _ _ = refl
+or_true false _ is = sym is
+
+pub whole_range : (text : List ℕ) → IsUtf8 text → IsRange text 0 (length text)
+whole_range text good =
+    let past : get_elem? text (length text) ≡ none = get_elem?-eq-none text omega in
+    (omega, (omega, λ byte some. absurd (omega only some)), (omega, λ byte _ is _. absurd (cc only (is, past))))
+
+pub pieces-impl-Pieces-a-RULES-new-invariant_of-result {𝓁} : pieces-impl-Pieces-a-RULES-new-invariant_of-result-goal {𝓁}
+pieces-impl-Pieces-a-RULES-new-invariant_of-result g known = record {
+  good = known.chars-_chars.ensures.is_utf8;
+  range =
+    subst (IsRange known.args.text.now 0) (sym known.len.ensures.value)
+      (whole_range known.args.text.now known.chars-_chars.ensures.is_utf8);
+  small = omega;
+  knows = rules.knows_start {𝓁} g.RULES;
+}
+
+pub pieces-impl-Pieces-a-RULES-as_str-returns {𝓁} : pieces-impl-Pieces-a-RULES-as_str-returns-goal {𝓁}
+pieces-impl-Pieces-a-RULES-as_str-returns g known =
+    let self = known.fields_of-self in
+    let inv = known.invariant_of-self in
+    known.index.ensures.value
+    ∙ left_text g.RULES self.is_extended self.text.now self.start self.end inv.good inv.range
+    ∙ ap text_of (sym self.is)
+
+pub pieces-impl-Pieces-a-RULES-is_empty-returns {𝓁} : pieces-impl-Pieces-a-RULES-is_empty-returns-goal {𝓁}
+pieces-impl-Pieces-a-RULES-is_empty-returns g known is =
+    let self = known.fields_of-self in
+    self.is ∙ left_none g.RULES self.is_extended self.text.now self.start self.end (grind only is)
+
+pub pieces-impl-Pieces-a-RULES-take_first-returns-then-start-end-clause-none {𝓁} :
+    pieces-impl-Pieces-a-RULES-take_first-returns-then-start-end-clause-none-goal {𝓁}
+pieces-impl-Pieces-a-RULES-take_first-returns-then-start-end-clause-none g known _ =
+    let self = known.fields_of-self in
+    let none_left = self.is ∙ left_none g.RULES self.is_extended self.text.now self.start self.end known.if-start-end.is in
+    (none_left, known.end-self ∙ none_left)
+
+pub pieces-impl-Pieces-a-RULES-take_first-prove {𝓁} : pieces-impl-Pieces-a-RULES-take_first-prove-goal {𝓁}
+pieces-impl-Pieces-a-RULES-take_first-prove g known =
+    let self = known.fields_of-self in
+    let inv = known.invariant_of-self in
+    let text = self.text.now in
+    takes_a_first g.RULES self.is_extended text self.start self.end self.state inv.good inv.range inv.knows
+      known.if-start-end.is known.in-Some.field-0 known.as_str.result.now
+      (subst (λ it. IsFirst it known.in-Some.field-0 known.as_str.result.now) known.index.ensures.value
+        (read_first known.chars-chars.ensures.same known.next-c.ensures.value.lower known.in-Some.is
+          known.as_str.ensures.value))
+      known.row-row.result known.step.result known.state.result known.row-row.ensures.value known.step.ensures.value
+      known.state.is known.is_marked.result (known.is_marked.ensures.value known.in-Some.field-0 known.row-row.ensures.value)
+      known.run-run.result.rest.now known.run-run.result.state known.run-run.result.marked
+      (λ before part back are is after_is knows.
+        known.run-run.ensures.runs before part back are is
+          (ap (λ it. it - self.end) known.len.ensures.value ∙ after_is) knows)
+
+pub pieces-impl-Pieces-a-RULES-take_last-returns-then-start-end-clause-none {𝓁} :
+    pieces-impl-Pieces-a-RULES-take_last-returns-then-start-end-clause-none-goal {𝓁}
+pieces-impl-Pieces-a-RULES-take_last-returns-then-start-end-clause-none g known _ =
+    let self = known.fields_of-self in
+    let none_left = self.is ∙ left_none g.RULES self.is_extended self.text.now self.start self.end known.if-start-end.is in
+    (none_left, known.end-self ∙ none_left)
+
+pub pieces-impl-Pieces-a-RULES-take_last-back-init {𝓁} : pieces-impl-Pieces-a-RULES-take_last-back-init-goal {𝓁}
+pieces-impl-Pieces-a-RULES-take_last-back-init g known =
+    let self = known.fields_of-self in
+    let inv = known.invariant_of-self in
+    let text = self.text.now in
+    let new = known.borrow-next_back.new in
+    subst (λ it. GoesBack g.RULES self.is_extended text self.start self.end new it known.position.result
+        known.row-two.result known.is_marked-marked.result)
+      (sym known.index-later.ensures.value)
+      (starts_back g.RULES self.is_extended text self.start self.end inv.good inv.range known.if-start-end.is
+        known.in-Some.field-0 new
+        (subst (λ it. IsLast it known.in-Some.field-0 new) known.index.ensures.value
+          (read_last known.chars-front.ensures.same known.next_back-c.ensures.value.lower known.in-Some.is))
+        known.row-two.result known.position.result known.row-two.ensures.value known.is_marked-marked.result
+        (known.is_marked-marked.ensures.value known.in-Some.field-0 known.row-two.ensures.value)
+        (known.position.is ∙ ap (λ it. self.start + it) (known.len.ensures.value ∙ ap length known.as_str.ensures.value)))
+
+mod _ {rules : ℕ} {is_extended : Bool} {text front later : List ℕ} {start end position row : ℕ} {marked : Bool}
+    (back : GoesBack rules is_extended text start end front later position row marked) where
+  its_place : AtPlace rules is_extended text start end front later position row marked back
+  its_place = at_place rules is_extended text start end front later position row marked back
+
+pub pieces-impl-Pieces-a-RULES-take_last-index-in-None-requires {𝓁} :
+    pieces-impl-Pieces-a-RULES-take_last-index-in-None-requires-goal {𝓁}
+pieces-impl-Pieces-a-RULES-take_last-index-in-None-requires g known = (its_place known.back.invariant).range.1
+
+pub pieces-impl-Pieces-a-RULES-take_last-index-later-in-Some-requires {𝓁} :
+    pieces-impl-Pieces-a-RULES-take_last-index-later-in-Some-requires-goal {𝓁}
+pieces-impl-Pieces-a-RULES-take_last-index-later-in-Some-requires g known = (its_place known.back.invariant).range.1
+
+pub pieces-impl-Pieces-a-RULES-take_last-back-preserved {𝓁} : pieces-impl-Pieces-a-RULES-take_last-back-preserved-goal {𝓁}
+pieces-impl-Pieces-a-RULES-take_last-back-preserved g known =
+    let self = known.fields_of-self in
+    let r = g.RULES in
+    let text = self.text.now in
+    let new = known.borrow-next_back-2.new in
+    let d = known.in-Some-next_back.field-0 in
+    let back = known.back.invariant in
+    let last : IsLast known.back.front d new =
+      read_last refl known.next_back.ensures.value.lower known.in-Some-next_back.is in
+    let verdict = known.match-between.verdict in
+    let is_verdict =
+      verdict_there r self.is_extended text self.start self.end known.back.front known.back.later.now known.back.position
+        known.back.two known.back.marked verdict back d new last (
+        elim known.match-between.branch [
+          inl way ↦
+            inl (λ before are.
+                subst (λ it. IsVerdict r it (d ∷ before) back.c) (sym way.verdict-is)
+                  (known.between.ensures.value way.in-Some-between.field-0 d back.c before way.in-Some-between.is
+                    known.row-one.ensures.value back.is_row are))
+        | inr way ↦
+            inr (subst (λ it. IsVerdict r it (pushed (characters_of (take known.back.position text)) []) back.c)
+                (sym (way.verdict-is ∙ way.verdict.is))
+                (subst (λ it. IsVerdict r (way.step.result / 32) (pushed (characters_of it) []) back.c)
+                  way.index-in-None.ensures.value
+                  (way.step.ensures.value (pushed (characters_of way.index-in-None.result.now) []) back.c back.is_row
+                    way.state_after.ensures.knows).1))
+        ]) in
+    let isn't =
+      judged_there r self.is_extended text self.start self.end known.back.front known.back.later.now known.back.position
+        known.back.two known.back.marked verdict known.judge.result back is_verdict known.judge.ensures.value
+      ∙ known.if-judge.is in
+    goes_on_back r self.is_extended text self.start self.end known.back.front known.back.later.now known.back.position
+      known.back.two known.back.marked back isn't d new last known.index-later-in-Some.result.now
+      known.index-later-in-Some.ensures.value known.row-one.result known.position-2.result known.row-one.ensures.value
+      (known.position-2.is
+        ∙ ap (λ it. self.start + it) (known.len-in-Some.ensures.value ∙ ap length known.as_str-in-Some.ensures.value))
+      known.after-if-marked.value (
+        elim known.after-if-marked.branch [
+          inl way ↦
+            way.value-is
+            ∙ elim way.after-if-marked-in-Some.branch [
+              inl was ↦ or_true (marks r d) known.back.marked was.if-marked.is
+            | inr now ↦
+                ap (λ it. it || known.back.marked)
+                  (sym now.if-is_marked.is ∙ now.is_marked.ensures.value d known.row-one.ensures.value)
+            ]
+        | inr way ↦
+            way.value-is
+            ∙ (λ i. (sym way.if-is_marked.is ∙ way.is_marked.ensures.value d known.row-one.ensures.value) i || sym way.if-marked.is i)
+        ])
+
+pub pieces-impl-Pieces-a-RULES-take_last-prove {𝓁} : pieces-impl-Pieces-a-RULES-take_last-prove-goal {𝓁}
+pieces-impl-Pieces-a-RULES-take_last-prove g known =
+    let self = known.fields_of-self in
+    let r = g.RULES in
+    let text = self.text.now in
+    let new = known.borrow-next_back-2.new in
+    let back = known.back.invariant in
+    stops_back r self.is_extended text self.start self.end known.back.front known.back.later.now known.back.position
+      known.back.two known.back.marked back (
+      elim known.after-back.branch [
+        inl way ↦
+          let d = way.in-Some-next_back.field-0 in
+          let last : IsLast known.back.front d new =
+            read_last refl known.next_back.ensures.value.lower way.in-Some-next_back.is in
+          let verdict = way.match-between.verdict in
+          let is_verdict =
+            verdict_there r self.is_extended text self.start self.end known.back.front known.back.later.now known.back.position
+              known.back.two known.back.marked verdict back d new last (
+              elim way.match-between.branch [
+                inl one ↦
+                  inl (λ before are.
+                      subst (λ it. IsVerdict r it (d ∷ before) back.c) (sym one.verdict-is)
+                        (way.between.ensures.value one.in-Some-between.field-0 d back.c before one.in-Some-between.is
+                          way.row-one.ensures.value back.is_row are))
+              | inr one ↦
+                  inr (subst (λ it. IsVerdict r it (pushed (characters_of (take known.back.position text)) []) back.c)
+                      (sym (one.verdict-is ∙ one.verdict.is))
+                      (subst (λ it. IsVerdict r (one.step.result / 32) (pushed (characters_of it) []) back.c)
+                        one.index-in-None.ensures.value
+                        (one.step.ensures.value (pushed (characters_of one.index-in-None.result.now) []) back.c back.is_row
+                          one.state_after.ensures.knows).1))
+              ]) in
+          inr (
+              judged_there r self.is_extended text self.start self.end known.back.front known.back.later.now
+                known.back.position known.back.two known.back.marked verdict way.judge.result back is_verdict
+                way.judge.ensures.value
+              ∙ way.if-judge.is)
+      | inr way ↦
+          let none_left : Takes IsLast known.back.front none new =
+            subst (λ it. Takes IsLast known.back.front it new) way.in-None-next_back.is known.next_back.ensures.value.lower in
+          inl none_left.2
+      ])

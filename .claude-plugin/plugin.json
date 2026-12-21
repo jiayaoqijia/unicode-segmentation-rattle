@@ -1,0 +1,12 @@
+{
+  "name": "unicode-segmentation-rattle",
+  "version": "0.1.0",
+  "description": "Use unicode-segmentation-rattle, proved text segmentation for Rattle: grapheme clusters, words and sentences by the rules of Unicode Standard Annex 29.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/unicode-segmentation-rattle",
+  "repository": "https://github.com/jiayaoqijia/unicode-segmentation-rattle"
+}

@@ -1,0 +1,235 @@
+-- Copyright 2026 The unicode-segmentation-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The packed tables say what the definition says. The proof checker computes both, for every character.
+from RattleGenerated.Prelude use ThisTarget
+mod Tables {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌/◌
+from Rattle.unicode_segmentation.crate.contracts {𝓁} use
+    tables-GRAPHEME_INDEX-value, tables-GRAPHEME_PAIRS-value, tables-GRAPHEME_ROWS-value, tables-GRAPHEME_SETTLED-value,
+    tables-GRAPHEME_STEPS-value, tables-SENTENCE_INDEX-value, tables-SENTENCE_ROWS-value, tables-SENTENCE_STEPS-value,
+    tables-WORD_INDEX-value, tables-WORD_PAIRS-value, tables-WORD_ROWS-value, tables-WORD_SETTLED-value,
+    tables-WORD_STEPS-value
+from Rattle.unicode_segmentation.specs.Data.Characters use alphabetic_ranges, number_ranges, pictographic_ranges
+from Rattle.unicode_segmentation.specs.Data.Graphemes use conjunct_ranges, grapheme_ranges
+from Rattle.unicode_segmentation.specs.Data.Sentences use sentence_ranges
+from Rattle.unicode_segmentation.specs.Data.Words use word_ranges
+from Rattle.unicode_segmentation.specs.Laws.Table use Fits, all_under, are_even, kinds_under, unpacked
+from Rattle.unicode_segmentation.specs.Laws.Trees use Range, Tree, grow
+from native.List use drop, get_or
+from std.Bool use true
+from std.List use List
+from std.Path use refl, ◌≡◌
+use Rattle.unicode_segmentation.specs.Machines.Graphemes as g
+use Rattle.unicode_segmentation.specs.Machines.Graphemes.Data as gd
+use Rattle.unicode_segmentation.specs.Machines.Sentences as s
+use Rattle.unicode_segmentation.specs.Machines.Sentences.Data as sd
+use Rattle.unicode_segmentation.specs.Machines.Words as w
+use Rattle.unicode_segmentation.specs.Machines.Words.Data as wd
+
+unfoldable pub grapheme_tree : Tree Range
+unfolding grapheme_ranges
+grapheme_tree = (grow 11 grapheme_ranges).0
+
+unfoldable pub conjunct_tree : Tree Range
+unfolding conjunct_ranges
+conjunct_tree = (grow 9 conjunct_ranges).0
+
+unfoldable pub pictographic_tree : Tree Range
+unfolding pictographic_ranges
+pictographic_tree = (grow 8 pictographic_ranges).0
+
+unfoldable pub word_tree : Tree Range
+unfolding word_ranges
+word_tree = (grow 11 word_ranges).0
+
+unfoldable pub alphabetic_tree : Tree Range
+unfolding alphabetic_ranges
+alphabetic_tree = (grow 10 alphabetic_ranges).0
+
+unfoldable pub number_tree : Tree Range
+unfolding number_ranges
+number_tree = (grow 8 number_ranges).0
+
+unfoldable pub sentence_tree : Tree Range
+unfolding sentence_ranges
+sentence_tree = (grow 12 sentence_ranges).0
+
+pub grapheme_fits :
+    Fits (λ row. get_or gd.grapheme_of (row % 32) 0) grapheme_tree grapheme_ranges gd.even_rows tables-GRAPHEME_INDEX-value
+      (unpacked tables-GRAPHEME_ROWS-value)
+unfolding grapheme_tree grapheme_ranges
+grapheme_fits = record {
+  tree_is = record { sorted = refl; all = refl };
+  walked = refl;
+  walked_high = refl;
+  nothing = refl;
+  between = refl;
+  beyond = refl;
+}
+
+pub conjunct_fits :
+    Fits (λ row. get_or gd.conjunct_of (row % 32) 0) conjunct_tree conjunct_ranges gd.even_rows tables-GRAPHEME_INDEX-value
+      (unpacked tables-GRAPHEME_ROWS-value)
+unfolding conjunct_tree conjunct_ranges
+conjunct_fits = record {
+  tree_is = record { sorted = refl; all = refl };
+  walked = refl;
+  walked_high = refl;
+  nothing = refl;
+  between = refl;
+  beyond = refl;
+}
+
+pub pictographic_fits :
+    Fits (λ row. get_or gd.pictographic_of (row % 32) 0) pictographic_tree pictographic_ranges gd.even_rows tables-GRAPHEME_INDEX-value
+      (unpacked tables-GRAPHEME_ROWS-value)
+unfolding pictographic_tree pictographic_ranges
+pictographic_fits = record {
+  tree_is = record { sorted = refl; all = refl };
+  walked = refl;
+  walked_high = refl;
+  nothing = refl;
+  between = refl;
+  beyond = refl;
+}
+
+pub word_fits :
+    Fits (λ row. get_or wd.word_of (row % 32) 0) word_tree word_ranges wd.even_rows tables-WORD_INDEX-value
+      (unpacked tables-WORD_ROWS-value)
+unfolding word_tree word_ranges
+word_fits = record {
+  tree_is = record { sorted = refl; all = refl };
+  walked = refl;
+  walked_high = refl;
+  nothing = refl;
+  between = refl;
+  beyond = refl;
+}
+
+pub word_pictographic_fits :
+    Fits (λ row. get_or wd.pictographic_of (row % 32) 0) pictographic_tree pictographic_ranges wd.even_rows tables-WORD_INDEX-value
+      (unpacked tables-WORD_ROWS-value)
+unfolding pictographic_tree pictographic_ranges
+word_pictographic_fits = record {
+  tree_is = record { sorted = refl; all = refl };
+  walked = refl;
+  walked_high = refl;
+  nothing = refl;
+  between = refl;
+  beyond = refl;
+}
+
+pub word_alphabetic_fits :
+    Fits (λ row. row / 32 % 2) alphabetic_tree alphabetic_ranges wd.even_rows tables-WORD_INDEX-value
+      (unpacked tables-WORD_ROWS-value)
+unfolding alphabetic_tree alphabetic_ranges
+word_alphabetic_fits = record {
+  tree_is = record { sorted = refl; all = refl };
+  walked = refl;
+  walked_high = refl;
+  nothing = refl;
+  between = refl;
+  beyond = refl;
+}
+
+pub word_number_fits :
+    Fits (λ row. row / 64) number_tree number_ranges wd.even_rows tables-WORD_INDEX-value
+      (unpacked tables-WORD_ROWS-value)
+unfolding number_tree number_ranges
+word_number_fits = record {
+  tree_is = record { sorted = refl; all = refl };
+  walked = refl;
+  walked_high = refl;
+  nothing = refl;
+  between = refl;
+  beyond = refl;
+}
+
+pub sentence_fits :
+    Fits (λ row. get_or sd.sentence_of (row % 32) 0) sentence_tree sentence_ranges sd.even_rows tables-SENTENCE_INDEX-value
+      (unpacked tables-SENTENCE_ROWS-value)
+unfolding sentence_tree sentence_ranges
+sentence_fits = record {
+  tree_is = record { sorted = refl; all = refl };
+  walked = refl;
+  walked_high = refl;
+  nothing = refl;
+  between = refl;
+  beyond = refl;
+}
+
+pub sentence_alphabetic_fits :
+    Fits (λ row. row / 32 % 2) alphabetic_tree alphabetic_ranges sd.even_rows tables-SENTENCE_INDEX-value
+      (unpacked tables-SENTENCE_ROWS-value)
+unfolding alphabetic_tree alphabetic_ranges
+sentence_alphabetic_fits = record {
+  tree_is = record { sorted = refl; all = refl };
+  walked = refl;
+  walked_high = refl;
+  nothing = refl;
+  between = refl;
+  beyond = refl;
+}
+
+pub sentence_number_fits :
+    Fits (λ row. row / 64) number_tree number_ranges sd.even_rows tables-SENTENCE_INDEX-value
+      (unpacked tables-SENTENCE_ROWS-value)
+unfolding number_tree number_ranges
+sentence_number_fits = record {
+  tree_is = record { sorted = refl; all = refl };
+  walked = refl;
+  walked_high = refl;
+  nothing = refl;
+  between = refl;
+  beyond = refl;
+}
+
+pub grapheme_even : are_even gd.even_rows (drop 128 (unpacked tables-GRAPHEME_ROWS-value)) ≡ true
+grapheme_even = refl
+
+pub grapheme_blocks : all_under gd.blocks tables-GRAPHEME_INDEX-value ≡ true
+grapheme_blocks = refl
+
+pub grapheme_kinds : kinds_under gd.kinds (unpacked tables-GRAPHEME_ROWS-value) ≡ true
+grapheme_kinds = refl
+
+pub grapheme_steps : g.are_steps tables-GRAPHEME_STEPS-value ≡ true
+grapheme_steps = refl
+
+pub word_even : are_even wd.even_rows (drop 128 (unpacked tables-WORD_ROWS-value)) ≡ true
+word_even = refl
+
+pub word_blocks : all_under wd.blocks tables-WORD_INDEX-value ≡ true
+word_blocks = refl
+
+pub word_kinds : kinds_under wd.kinds (unpacked tables-WORD_ROWS-value) ≡ true
+word_kinds = refl
+
+pub word_steps : w.are_steps tables-WORD_STEPS-value ≡ true
+word_steps = refl
+
+pub sentence_even : are_even sd.even_rows (drop 128 (unpacked tables-SENTENCE_ROWS-value)) ≡ true
+sentence_even = refl
+
+pub sentence_blocks : all_under sd.blocks tables-SENTENCE_INDEX-value ≡ true
+sentence_blocks = refl
+
+pub sentence_kinds : kinds_under sd.kinds (unpacked tables-SENTENCE_ROWS-value) ≡ true
+sentence_kinds = refl
+
+pub sentence_steps : s.are_steps tables-SENTENCE_STEPS-value ≡ true
+sentence_steps = refl
+
+pub grapheme_settled : g.are_settled tables-GRAPHEME_STEPS-value tables-GRAPHEME_SETTLED-value ≡ true
+grapheme_settled = refl
+
+pub grapheme_pairs : g.are_pairs tables-GRAPHEME_STEPS-value tables-GRAPHEME_PAIRS-value ≡ true
+grapheme_pairs = refl
+
+pub word_settled : w.are_settled tables-WORD_STEPS-value tables-WORD_SETTLED-value ≡ true
+word_settled = refl
+
+pub word_pairs : w.are_pairs tables-WORD_STEPS-value tables-WORD_PAIRS-value ≡ true
+word_pairs = refl

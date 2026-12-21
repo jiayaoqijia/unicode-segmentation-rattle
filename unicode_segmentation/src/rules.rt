@@ -1,0 +1,195 @@
+// Copyright 2026 The unicode-segmentation-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! What the tables say of the rules, for each of the three kinds of piece.
+//!
+//! A row is a character's kind, with flags above its low five bits. A step is what a kind does in a state: the next state
+//! in its low five bits, and above them a verdict on the place before the character.
+
+ghost { from Rattle.core.specs.Text.Characters use characters_of };
+ghost { from Rattle.core.specs.Text.Utf8 use AreScalars };
+ghost { from Rattle.unicode_segmentation.specs.Cutting use IsRow, IsStep, IsVerdict, Knows, judgement, marks, pushed };
+ghost { from Rattle.unicode_segmentation.specs.Laws.Table use row_in, unpacked };
+ghost { from native.List use get_or };
+
+use crate::tables::{
+    GRAPHEME_INDEX, GRAPHEME_PAIRS, GRAPHEME_ROWS, GRAPHEME_SETTLED, GRAPHEME_STEPS, SENTENCE_INDEX, SENTENCE_ROWS,
+    SENTENCE_STEPS, WORD_INDEX, WORD_PAIRS, WORD_ROWS, WORD_SETTLED, WORD_STEPS,
+};
+
+pub(crate) const GRAPHEMES: u8 = 0;
+pub(crate) const WORDS: u8 = 1;
+pub(crate) const SENTENCES: u8 = 2;
+
+/// The row at a place in a block.
+#[inline(always)]
+fn look_up(index: &[u16], rows: &[u64], block: usize, place: usize) -> u8
+    requires block { block < length index.now }
+    requires place { place < 64 }
+    requires row { get_or index.now block 0 * 64 + place < length rows.now * 8 }
+    ensures { result ≡ row_in index.now (unpacked rows.now) block place }
+{
+    let at = index[block] as usize * 64 + place;
+    ((rows[at / 8] >> (at % 8 * 8)) % 256) as u8
+}
+
+/// The row of a character.
+#[inline(always)]
+pub(crate) fn row<const RULES: u8>(c: char) -> u8
+    ensures { IsRow RULES result c }
+{
+    let code = c as usize;
+    let block = if code < 0x40000 {
+        code / 64
+    } else if code >= 0xE0000 && code < 0xE1000 {
+        4096 + (code - 0xE0000) / 64
+    } else {
+        return 0;
+    };
+    if RULES == GRAPHEMES {
+        look_up(&GRAPHEME_INDEX, &GRAPHEME_ROWS, block, code % 64)
+    } else if RULES == WORDS {
+        look_up(&WORD_INDEX, &WORD_ROWS, block, code % 64)
+    } else {
+        look_up(&SENTENCE_INDEX, &SENTENCE_ROWS, block, code % 64)
+    }
+}
+
+/// Whether a piece with this character is a word, or has a word in it.
+#[inline(always)]
+pub(crate) fn is_marked<const RULES: u8>(row: u8) -> bool
+    ensures { (c : ℕ) → IsRow RULES row c → result ≡ marks RULES c }
+{
+    RULES != GRAPHEMES && row >= 32
+}
+
+#[inline(always)]
+pub(crate) fn step<const RULES: u8>(state: u8, row: u8) -> u8
+    requires { state < 32 }
+    ensures { IsStep RULES state row result }
+{
+    let at = state as usize * 32 + (row % 32) as usize;
+    if RULES == GRAPHEMES {
+        GRAPHEME_STEPS[at]
+    } else if RULES == WORDS {
+        WORD_STEPS[at]
+    } else {
+        SENTENCE_STEPS[at]
+    }
+}
+
+/// Whether there is a break, by a step's verdict and what comes after its character.
+#[inline(always)]
+pub(crate) fn judge<const RULES: u8>(verdict: u8, later: &str, is_extended: bool) -> bool
+    ensures { result ≡ judgement RULES is_extended verdict (characters_of later.now) }
+{
+    if verdict < 2 {
+        verdict == 1
+    } else if RULES == GRAPHEMES {
+        verdict == 2 && !is_extended
+    } else if RULES == WORDS {
+        !word_goes_on(verdict, later)
+    } else {
+        verdict == 2 && !lower_follows(later)
+    }
+}
+
+/// Whether the next character that counts is what the verdict asks for: rules WB6, WB7b and WB12.
+#[inline]
+fn word_goes_on(verdict: u8, later: &str) -> bool
+    requires { 2 ≤ verdict }
+    ensures { result ≡ not (judgement 1 true verdict (characters_of later.now)) }
+{
+    let mut rest = later.chars();
+    'skip: while let Some(c) = rest.next() {
+        let kind = row::<WORDS>(c) % 32;
+        if kind < 5 || kind > 7 {
+            return match verdict {
+                2 => kind >= 10 && kind <= 12,
+                3 => kind == 10,
+                4 => kind == 18,
+                _ => true,
+            };
+        }
+    }
+    verdict > 4
+}
+
+/// Whether a lowercase letter follows, as rule SB8 says.
+#[inline]
+fn lower_follows(later: &str) -> bool
+    ensures { result ≡ specs.lower_follows (characters_of later.now) }
+{
+    let mut rest = later.chars();
+    'skip: while let Some(c) = rest.next() {
+        let kind = row::<SENTENCES>(c) % 32;
+        if kind >= 1 && kind <= 3 || kind >= 7 && kind <= 9 || kind == 11 || kind == 13 {
+            return kind == 7;
+        }
+    }
+    false
+}
+
+/// The state after a character of this row, if that doesn't depend on what comes before it.
+#[inline(always)]
+pub(crate) fn settled<const RULES: u8>(row: u8) -> Option<u8>
+    requires { RULES < 2 }
+    ensures {
+        (state c : ℕ) (before : List ℕ) → result ≡ Some state → IsRow RULES row c → AreScalars before
+        → (state < 32) × Knows RULES state (c ∷ before)
+    }
+{
+    let kind = (row % 32) as usize;
+    let state = if RULES == GRAPHEMES { GRAPHEME_SETTLED[kind] } else { WORD_SETTLED[kind] };
+    if state == 255 { None } else { Some(state) }
+}
+
+/// The verdict on the place between two characters, if that doesn't depend on what comes before them.
+#[inline(always)]
+pub(crate) fn between<const RULES: u8>(one: u8, two: u8) -> Option<u8>
+    requires { RULES < 2 }
+    ensures {
+        (verdict c d : ℕ) (before : List ℕ) → result ≡ Some verdict → IsRow RULES one c → IsRow RULES two d
+        → AreScalars before → IsVerdict RULES verdict (c ∷ before) d
+    }
+{
+    let at = (one % 32) as usize * 32 + (two % 32) as usize;
+    let verdict = if RULES == GRAPHEMES { GRAPHEME_PAIRS[at] } else { WORD_PAIRS[at] };
+    if verdict == 7 { None } else { Some(verdict) }
+}
+
+/// The state after a whole text.
+pub(crate) fn state_after<const RULES: u8>(text: &str) -> u8
+    requires { RULES < 2 }
+    ensures small { result < 32 }
+    ensures knows { Knows RULES result (pushed (characters_of text.now) []) }
+{
+    let mut front = text.chars();
+    let mut state = 0;
+    let mut rest = "";
+    'back: while let Some(c) = front.next_back() {
+        if let Some(found) = settled::<RULES>(row::<RULES>(c)) {
+            state = found;
+            break;
+        }
+        rest = &text[front.as_str().len()..];
+    }
+    enter_all::<RULES>(state, rest)
+}
+
+/// The state after a text, from the state before it.
+#[inline]
+fn enter_all<const RULES: u8>(mut state: u8, text: &str) -> u8
+    requires { state < 32 }
+    ensures small { result < 32 }
+    ensures knows {
+        (before : List ℕ) → Knows RULES state before
+        → Knows RULES result (pushed (characters_of text.now) before)
+    }
+{
+    let mut rest = text.chars();
+    'on: while let Some(c) = rest.next() {
+        state = step::<RULES>(state, row::<RULES>(c)) % 32;
+    }
+    state
+}

@@ -1,0 +1,126 @@
+-- Copyright 2026 The unicode-segmentation-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The cursor.
+from RattleGenerated.Prelude use ThisTarget
+mod Cursors ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Str use test_out
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Str use IsBoundary, IsRange
+from Rattle.core.specs.Text.Utf8 use IsFirst, Takes
+from Rattle.unicode_segmentation.crate.needs use
+    cursor-impl-GraphemeCursor-is_boundary-returns-clause-inside-goal,
+    cursor-impl-GraphemeCursor-next_boundary-part-pieces-requires-clause-range-goal,
+    cursor-impl-GraphemeCursor-next_boundary-returns-else-take_first-clause-inside-goal,
+    cursor-impl-GraphemeCursor-next_boundary-overflow_add-at-goal,
+    cursor-impl-GraphemeCursor-next_boundary-returns-clause-inside-goal,
+    cursor-impl-GraphemeCursor-next_boundary-returns-clause-stays-goal,
+    cursor-impl-GraphemeCursor-prev_boundary-returns-else-take_last-clause-inside-goal,
+    cursor-impl-GraphemeCursor-prev_boundary-returns-clause-inside-goal,
+    cursor-impl-GraphemeCursor-prev_boundary-returns-clause-stays-goal
+from Rattle.unicode_segmentation.crate.proofs.Pieces use whole_range
+from Rattle.unicode_segmentation.crate.proofs.Running use read_first
+from Rattle.unicode_segmentation.specs use grapheme_break
+from Rattle.unicode_segmentation.specs.Cutting use
+    Knows, cuts_at, first_end, last_start, left, next_cut, previous_cut, pushed
+from Rattle.unicode_segmentation.specs.Laws.Listing use first_within, last_start-append
+from Rattle.unicode_segmentation.specs.Laws.Reading use first_took
+from RattleGenerated.Prelude use Ok
+from native.List use drop, length, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub cursor-impl-GraphemeCursor-is_boundary-returns-clause-inside {𝓁} : cursor-impl-GraphemeCursor-is_boundary-returns-clause-inside-goal {𝓁}
+cursor-impl-GraphemeCursor-is_boundary-returns-clause-inside known at_place =
+    let self = known.fields_of-self in
+    let text = known.args.chunk.now in
+    let before = pushed (characters_of (take self.offset text)) [] in
+    let c = known.in-Some.field-0 in
+    let new = known.as_str.result.now in
+    let first : IsFirst known.index.result.now c new =
+      read_first known.chars-chars.ensures.same known.next-c.ensures.value.lower known.in-Some.is
+        known.as_str.ensures.value in
+    let took = first_took known.index.result.now c new known.chars-chars.ensures.is_utf8 first in
+    let knows =
+      subst (λ it. Knows 0 known.state_after.result (pushed (characters_of it) [])) known.index-2.ensures.value
+        known.state_after.ensures.knows in
+    let is =
+      known.judge.ensures.value
+      ∙ sym ((known.step-step.ensures.value before c known.row.ensures.value knows).1 self.is_extended
+          (characters_of new))
+      ∙ ap (grapheme_break self.is_extended before)
+          (sym (ap characters_of (sym known.index.ensures.value) ∙ took.characters)) in
+    ap Ok (is ∙ (λ i. cuts_at (sym self.is i).is_extended text (sym self.is i).offset))
+
+pub cursor-impl-GraphemeCursor-next_boundary-part-pieces-requires-clause-range {𝓁} : cursor-impl-GraphemeCursor-next_boundary-part-pieces-requires-clause-range-goal {𝓁}
+cursor-impl-GraphemeCursor-next_boundary-part-pieces-requires-clause-range known =
+    let place = known.is_char_boundary.ensures.value.0 known.if-not-is_char_boundary.is in
+    subst (IsRange known.args.chunk.now known.fields_of-self.offset) (sym known.len.ensures.value)
+      (place.0, place, (whole_range known.args.chunk.now (test_out _ known.is_char_boundary.ensures.is_utf8)).2)
+
+pub cursor-impl-GraphemeCursor-next_boundary-returns-else-take_first-clause-inside {𝓁} : cursor-impl-GraphemeCursor-next_boundary-returns-else-take_first-clause-inside-goal {𝓁}
+unfolding next_cut
+cursor-impl-GraphemeCursor-next_boundary-returns-else-take_first-clause-inside known _ =
+    let self = known.fields_of-self in
+    let text = known.args.chunk.now in
+    let is : left 0 self.is_extended text self.offset (length text) ≡ [] =
+      ap (left 0 self.is_extended text self.offset) (sym known.len.ensures.value) ∙ sym known.part-pieces.ensures.value
+      ∙ (known.take_first-piece.ensures.none known.in-None.is).0 in
+    ap Ok (sym (ap first_end is) ∙ (λ i. next_cut (sym self.is i).is_extended text (sym self.is i).offset))
+
+pub cursor-impl-GraphemeCursor-next_boundary-overflow_add-at {𝓁} : cursor-impl-GraphemeCursor-next_boundary-overflow_add-at-goal {𝓁}
+cursor-impl-GraphemeCursor-next_boundary-overflow_add-at known =
+    let self = known.fields_of-self in
+    let text = known.args.chunk.now in
+    let place = known.is_char_boundary.ensures.value.0 known.if-not-is_char_boundary.is in
+    let good = test_out _ known.is_char_boundary.ensures.is_utf8 in
+    let piece = known.in-Some.field-0 in
+    let within =
+      first_within 0 self.is_extended text self.offset known.len.result good
+        (subst (IsRange text self.offset) (sym known.len.ensures.value) (place.0, place, (whole_range text good).2))
+        piece.start piece.text.now known.borrow-take_first.new
+        (sym known.part-pieces.ensures.value ∙ (known.take_first-piece.ensures.some piece known.in-Some.is).0) in
+    omega only (within, known.len-2.ensures.value, known.len.range)
+
+pub cursor-impl-GraphemeCursor-next_boundary-returns-clause-inside {𝓁} : cursor-impl-GraphemeCursor-next_boundary-returns-clause-inside-goal {𝓁}
+unfolding next_cut
+cursor-impl-GraphemeCursor-next_boundary-returns-clause-inside known _ =
+    let self = known.fields_of-self in
+    let text = known.args.chunk.now in
+    let piece = known.in-Some.field-0 in
+    let is =
+      ap (left 0 self.is_extended text self.offset) (sym known.len.ensures.value) ∙ sym known.part-pieces.ensures.value
+      ∙ (known.take_first-piece.ensures.some piece known.in-Some.is).0 in
+    ap Ok (
+      ap some (known.at.is ∙ ap (λ it. piece.start + it) known.len-2.ensures.value) ∙ sym (ap first_end is)
+      ∙ (λ i. next_cut (sym self.is i).is_extended text (sym self.is i).offset))
+
+pub cursor-impl-GraphemeCursor-next_boundary-returns-clause-stays {𝓁} : cursor-impl-GraphemeCursor-next_boundary-returns-clause-stays-goal {𝓁}
+cursor-impl-GraphemeCursor-next_boundary-returns-clause-stays known isn't =
+    absurd (isn't known.at.result refl)
+
+pub cursor-impl-GraphemeCursor-prev_boundary-returns-else-take_last-clause-inside {𝓁} : cursor-impl-GraphemeCursor-prev_boundary-returns-else-take_last-clause-inside-goal {𝓁}
+unfolding previous_cut
+cursor-impl-GraphemeCursor-prev_boundary-returns-else-take_last-clause-inside known _ =
+    let self = known.fields_of-self in
+    let text = known.args.chunk.now in
+    let is = sym known.part-pieces.ensures.value ∙ (known.take_last-piece.ensures.none known.in-None.is).0 in
+    ap Ok (sym (ap last_start is) ∙ (λ i. previous_cut (sym self.is i).is_extended text (sym self.is i).offset))
+
+pub cursor-impl-GraphemeCursor-prev_boundary-returns-clause-inside {𝓁} : cursor-impl-GraphemeCursor-prev_boundary-returns-clause-inside-goal {𝓁}
+unfolding previous_cut
+cursor-impl-GraphemeCursor-prev_boundary-returns-clause-inside known _ =
+    let self = known.fields_of-self in
+    let text = known.args.chunk.now in
+    let piece = known.in-Some.field-0 in
+    let is = sym known.part-pieces.ensures.value ∙ (known.take_last-piece.ensures.some piece known.in-Some.is).0 in
+    ap Ok (
+      sym (ap last_start is ∙ last_start-append known.borrow-take_last.new (piece.start, piece.text.now))
+      ∙ (λ i. previous_cut (sym self.is i).is_extended text (sym self.is i).offset))
+
+pub cursor-impl-GraphemeCursor-prev_boundary-returns-clause-stays {𝓁} : cursor-impl-GraphemeCursor-prev_boundary-returns-clause-stays-goal {𝓁}
+cursor-impl-GraphemeCursor-prev_boundary-returns-clause-stays known isn't =
+    absurd (isn't known.in-Some.field-0.start refl)

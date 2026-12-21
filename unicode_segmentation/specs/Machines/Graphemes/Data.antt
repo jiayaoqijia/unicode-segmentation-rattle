@@ -1,0 +1,46 @@
+-- Copyright 2026 The unicode-segmentation-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- By `tools/generate.py`. What the kinds of characters and the states of the code's machine stand for.
+
+from Prim.Native.Nat use ℕ
+from std.List use List, [], ◌∷◌
+
+abbrev pub blocks : ℕ
+blocks = 238
+
+abbrev pub kinds : ℕ
+kinds = 19
+
+abbrev pub states : ℕ
+states = 14
+
+-- The grapheme value of each kind
+abbrev pub grapheme_of : List ℕ
+grapheme_of = [
+    0, 0, 0, 0, 1, 2, 3, 4, 4, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13
+  ]
+
+-- The conjunct value of each kind
+abbrev pub conjunct_of : List ℕ
+conjunct_of = [
+    0, 0, 1, 2, 0, 0, 0, 0, 1, 3, 3, 0, 0, 0, 0, 0, 0, 0, 0
+  ]
+
+-- The pictographic value of each kind
+abbrev pub pictographic_of : List ℕ
+pictographic_of = [
+    0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+  ]
+
+-- The rows of blocks 2 and on that have the same row throughout
+abbrev pub even_rows : List ℕ
+even_rows = [
+    0, 1, 6, 9, 14, 16
+  ]
+
+-- What each state says of the text before, one bit for each field of `Seen`
+abbrev pub views : List ℕ
+views = [
+    0, 1, 257, 129, 7, 5, 1025, 65, 9, 17, 33, 385, 513, 641
+  ]

@@ -1,0 +1,26 @@
+-- Copyright 2026 The unicode-segmentation-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.example.crate.given use reversed-given, shortened-given
+from Rattle.unicode_segmentation.specs use graphemes, joined
+from native.List use length, take
+from std.Bool use true
+from std.List use reverse, ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub shortened {𝓁} : shortened-given {𝓁, _}
+shortened = record {
+  loop-room = λ now.
+    now.kept ++ joined (take now.room now.clusters) ≡ joined (take now.limit (graphemes true now.text.now));
+  loop-room-measure = λ now. now.room;
+}
+
+abbrev pub reversed {𝓁} : reversed-given {𝓁, _}
+reversed = record {
+  loop-clusters = λ now. now.turned ++ joined (reverse now.clusters) ≡ joined (reverse (graphemes true now.text.now));
+  loop-clusters-measure = λ now. length now.clusters;
+}

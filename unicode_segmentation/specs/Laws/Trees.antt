@@ -1,0 +1,149 @@
+-- Copyright 2026 The unicode-normalization-rattle and unicode-segmentation-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Looking something up in a long list in order takes the proof checker too many steps. It is the same as looking it up
+-- in a search tree that has the same entries. The first part is from unicode-normalization-rattle.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.unicode_segmentation.specs use value_in
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub data Tree (A : Type 0) : Type 0 where
+  leaf : Tree A
+  node : Tree A → A → Tree A → Tree A
+
+abbrev pub entries : {A : Type 0} → Tree A → List A
+entries leaf = []
+entries (node l a r) = entries l ++ a ∷ entries r
+
+-- A tree of this depth with the first entries, and the entries that are left.
+abbrev pub grow : {A : Type 0} → ℕ → List A → Tree A × List A
+grow zero list = (leaf, list)
+grow {A = A} (suc depth) list = with_left (grow depth) (grow depth list)
+  where
+    with_both : Tree A → A → Tree A × List A → Tree A × List A
+    with_both l a (r, rest) = (node l a r, rest)
+    with_left : (List A → Tree A × List A) → Tree A × List A → Tree A × List A
+    with_left _ (l, []) = (l, [])
+    with_left grow_more (l, a ∷ rest) = with_both l a (grow_more rest)
+
+-- Each entry stands for the numbers from `first` to `last`.
+mod _ {A B : Type 0} (first last : A → ℕ) (value : A → B) where
+  abbrev pub pick : List A → ℕ → (otherwise : B) → B
+  pick [] _ otherwise = otherwise
+  pick (a ∷ rest) c otherwise = cond (leb (first a) c && leb c (last a)) (value a) (pick rest c otherwise)
+
+  abbrev pub find : Tree A → ℕ → (otherwise : B) → B
+  find leaf _ otherwise = otherwise
+  find (node l a r) c otherwise =
+      cond (ltb c (first a)) (find l c otherwise) (cond (leb c (last a)) (value a) (find r c otherwise))
+
+  -- The tree is in order, and all its numbers are from `low` on and below `high`.
+  abbrev pub is_sorted : (low high : ℕ) → Tree A → Bool
+  is_sorted _ _ leaf = true
+  is_sorted low high (node l a r) =
+      leb low (first a) && leb (first a) (last a) && ltb (last a) high && is_sorted low (first a) l
+        && is_sorted (suc (last a)) high r
+
+  pick-append : (x y : List A) (c : ℕ) (otherwise : B) →
+      pick (x ++ y) c otherwise ≡ pick x c (pick y c otherwise)
+  pick-append [] _ _ _ = refl
+  pick-append (a ∷ x) y c otherwise =
+      ap (cond (leb (first a) c && leb c (last a)) (value a)) (pick-append x y c otherwise)
+
+  outside : (tree : Tree A) (low high c : ℕ) (otherwise : B) → is_sorted low high tree ≡ true →
+      (c < low) ⊎ (high ≤ c) → pick (entries tree) c otherwise ≡ otherwise
+  outside leaf _ _ _ _ _ _ = refl
+  outside (node l a r) low high c otherwise sorted out =
+      pick-append (entries l) (a ∷ entries r) c otherwise
+      ∙ ap (pick (entries l) c)
+          (missed ∙ outside r (suc (last a)) high c otherwise (grind_qf only sorted) (grind only (sorted, out)))
+      ∙ outside l low (first a) c otherwise (grind_qf only sorted) (grind only (sorted, out))
+    where
+      missed : pick (a ∷ entries r) c otherwise ≡ pick (entries r) c otherwise
+      missed = grind only (sorted, out)
+
+  pub find_is : (tree : Tree A) (low high c : ℕ) (otherwise : B) → is_sorted low high tree ≡ true →
+      find tree c otherwise ≡ pick (entries tree) c otherwise
+  find_is leaf _ _ _ _ _ = refl
+  find_is (node l a r) low high c otherwise sorted =
+      let in_l = find_is l low (first a) c otherwise (grind_qf only sorted) in
+      let in_r = find_is r (suc (last a)) high c otherwise (grind_qf only sorted) in
+      let cases : (c < first a) ⊎ ((first a ≤ c) × (c ≤ last a)) ⊎ ((first a ≤ c) × (last a < c)) =
+        grind only (sorted) in
+      go in_l in_r cases ∙ sym (pick-append (entries l) (a ∷ entries r) c otherwise)
+    where
+      go : find l c otherwise ≡ pick (entries l) c otherwise → find r c otherwise ≡ pick (entries r) c otherwise →
+          (c < first a) ⊎ ((first a ≤ c) × (c ≤ last a)) ⊎ ((first a ≤ c) × (last a < c)) →
+          find (node l a r) c otherwise ≡ pick (entries l) c (pick (a ∷ entries r) c otherwise)
+      go in_l _ (inl less) =
+          let right : pick (entries r) c otherwise ≡ otherwise =
+            outside r (suc (last a)) high c otherwise (grind_qf only sorted) (inl (grind only (sorted, less))) in
+          let here : find (node l a r) c otherwise ≡ find l c otherwise = grind only less in
+          let there : pick (a ∷ entries r) c otherwise ≡ pick (entries r) c otherwise = grind only less in
+          here ∙ in_l ∙ ap (pick (entries l) c) (sym (there ∙ right))
+      go _ _ (inr (inl hit)) =
+          let left = outside l low (first a) c (value a) (grind_qf only sorted) (inr hit.0) in
+          let here : find (node l a r) c otherwise ≡ value a = grind only (hit.0, hit.1) in
+          let there : pick (a ∷ entries r) c otherwise ≡ value a = grind only (hit.0, hit.1) in
+          here ∙ sym left ∙ ap (pick (entries l) c) (sym there)
+      go _ in_r (inr (inr more)) =
+          let left =
+            outside l low (first a) c (pick (entries r) c otherwise) (grind_qf only sorted) (inr more.0) in
+          let here : find (node l a r) c otherwise ≡ find r c otherwise = grind only (more.0, more.1) in
+          let there : pick (a ∷ entries r) c otherwise ≡ pick (entries r) c otherwise =
+            grind only (more.0, more.1) in
+          here ∙ in_r ∙ sym left ∙ ap (pick (entries l) c) (sym there)
+
+-- ---- Ranges of characters
+
+abbrev pub Range : Type 0
+Range = ℕ × ℕ × ℕ
+
+abbrev pub find_in : Tree Range → (c : ℕ) → ℕ
+find_in tree c = find (λ it. it.0) (λ it. it.1) (λ it. it.2) tree c 0
+
+pub value_is : (ranges : List Range) (c : ℕ) → pick (λ it. it.0) (λ it. it.1) (λ it. it.2) ranges c 0 ≡ value_in ranges c
+value_is [] _ = refl
+value_is ((from, to, value) ∷ rest) c = ap (cond (leb from c && leb c to) value) (value_is rest c)
+
+-- The tree is in order, and has these ranges.
+pub record IsTreeOf (tree : Tree Range) (ranges : List Range) : Type 0 where
+  pub sorted : is_sorted (λ it. it.0) (λ it. it.1) (λ it. it.2) 0 0x110000 tree ≡ true
+  pub all : entries tree ≡ ranges
+
+pub tree_finds : (tree : Tree Range) (ranges : List Range) → IsTreeOf tree ranges → (c : ℕ) →
+    find_in tree c ≡ value_in ranges c
+tree_finds tree ranges is c =
+    find_is (λ it. it.0) (λ it. it.1) (λ it. it.2) tree 0 0x110000 c 0 is.sorted
+    ∙ ap (λ it. pick (λ it. it.0) (λ it. it.1) (λ it. it.2) it c 0) is.all ∙ value_is ranges c
+
+-- All numbers from `from` to `to` have this value.
+abbrev pub is_even : (from to value : ℕ) → Tree Range → Bool
+is_even _ _ value leaf = eqb value 0
+is_even from to value (node l a r) =
+    cond (ltb to a.0) (is_even from to value l)
+      (cond (ltb a.0 from && ltb a.1 from) (is_even from to value r) (leb a.0 from && leb to a.1 && eqb a.2 value))
+
+pub even_is : (tree : Tree Range) (from to value c : ℕ) → is_even from to value tree ≡ true → from ≤ c → c ≤ to →
+    find_in tree c ≡ value
+even_is leaf _ _ value _ is _ _ = grind only is
+even_is (node l a r) from to value c is after before =
+    go (even_is l from to value c) (even_is r from to value c) (ltb to a.0) (ltb a.0 from && ltb a.1 from) refl refl
+  where
+    go : (is_even from to value l ≡ true → from ≤ c → c ≤ to → find_in l c ≡ value) →
+        (is_even from to value r ≡ true → from ≤ c → c ≤ to → find_in r c ≡ value) →
+        (b1 b2 : Bool) → ltb to a.0 ≡ b1 → ltb a.0 from && ltb a.1 from ≡ b2 → find_in (node l a r) c ≡ value
+    go in_l _ true _ is_l _ =
+        let here : find_in (node l a r) c ≡ find_in l c = grind only (is_l, before) in
+        here ∙ in_l (grind_qf only (is, is_l)) after before
+    go _ in_r false true isn't is_r =
+        let here : find_in (node l a r) c ≡ find_in r c = grind only (is_r, after) in
+        here ∙ in_r (grind_qf only (is, isn't, is_r)) after before
+    go _ _ false false isn't is_not =
+        let all : leb a.0 from && leb to a.1 && eqb a.2 value ≡ true = grind_qf only (is, isn't, is_not) in
+        grind only (all, after, before)

@@ -1,0 +1,113 @@
+-- Copyright 2026 The unicode-segmentation-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Taking a piece from either end of a part of a text.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Utf8 use AreScalars, encode, encode_all
+from Rattle.unicode_segmentation.specs use any, joined, numbered, onto_first, pieces
+from Rattle.unicode_segmentation.specs.Cutting use NoCut, cut, pushed
+from native.List use length, length-append, lengths
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], append-nil, append_assoc, map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub encode-append : (xs ys : List ℕ) → encode_all (xs ++ ys) ≡ encode_all xs ++ encode_all ys
+encode-append [] _ = refl
+encode-append (c ∷ xs) ys =
+    ap (λ it. encode c ++ it) (encode-append xs ys) ∙ sym (append_assoc (encode c) (encode_all xs) (encode_all ys))
+
+pub pushed-append : (xs ys before : List ℕ) → pushed (xs ++ ys) before ≡ pushed ys (pushed xs before)
+pushed-append [] _ _ = refl
+pushed-append (c ∷ xs) ys before = pushed-append xs ys (c ∷ before)
+
+pub any-append : (is : ℕ → Bool) (xs ys : List ℕ) → any is (xs ++ ys) ≡ (any is xs || any is ys)
+any-append _ [] _ = refl
+any-append is (c ∷ xs) ys = grind_qf only (any-append is xs ys)
+
+-- ---- Bytes and numbers
+
+pub numbered-append : (start : ℕ) (xs : List (List ℕ)) (y : List ℕ) →
+    numbered start (xs ++ [ y ]) ≡ numbered start xs ++ [ (start + length (joined xs), y) ]
+numbered-append start [] y = ap (λ it. [ (it, y) ]) omega
+numbered-append start (x ∷ xs) y =
+    ap (λ it. (start, x) ∷ it)
+      (numbered-append (start + length x) xs y
+        ∙ ap (λ it. numbered (start + length x) xs ++ [ (it, y) ]) (grind only (length-append x (joined xs))))
+
+mod _ (cuts : (before after : List ℕ) → Bool) where
+  pub cut-all : (before after : List ℕ) → cut cuts before after [] ≡ pieces cuts before after
+  cut-all _ [] = refl
+  cut-all before (c ∷ after) =
+      let later = cut-all (c ∷ before) after in
+      let rest = append-nil after in
+      λ i. cond (cuts (c ∷ before) (rest i)) ([ c ] ∷ later i) (onto_first c (later i))
+
+  pub joined-cut : (before part after : List ℕ) → joined (map encode_all (cut cuts before part after)) ≡ encode_all part
+  joined-cut _ [] _ = refl
+  joined-cut before (c ∷ part) after =
+      go (cuts (c ∷ before) (part ++ after)) (cut cuts (c ∷ before) part after) (joined-cut (c ∷ before) part after)
+    where
+      go : (b : Bool) (rest : List (List ℕ)) → joined (map encode_all rest) ≡ encode_all part →
+          joined (map encode_all (cond b ([ c ] ∷ rest) (onto_first c rest))) ≡ encode c ++ encode_all part
+      go true _ same = ap (λ it. (encode c ++ []) ++ it) same ∙ ap (λ it. it ++ encode_all part) (append-nil (encode c))
+      go false [] same = append-nil (encode c ++ []) ∙ append-nil (encode c) ∙ sym (append-nil (encode c)) ∙ ap (λ it. encode c ++ it) same
+      go false (piece ∷ rest) same =
+          append_assoc (encode c) (encode_all piece) (joined (map encode_all rest)) ∙ ap (λ it. encode c ++ it) same
+
+  abbrev pub Stops : (before part after : List ℕ) → Type 0
+  Stops before part after = (part ≡ []) ⊎ (cuts before (part ++ after) ≡ true)
+
+  -- The first piece is `c` and what was passed.
+  pub first_piece : (before : List ℕ) (c : ℕ) (passed others after : List ℕ) →
+      NoCut cuts (c ∷ before) passed (others ++ after) → Stops (pushed passed (c ∷ before)) others after →
+      cut cuts before (c ∷ passed ++ others) after
+      ≡ (c ∷ passed) ∷ cut cuts (pushed passed (c ∷ before)) others after
+  first_piece before c [] [] after _ _ = go (cuts (c ∷ before) after)
+    where
+      go : (b : Bool) → cond b ([ c ] ∷ []) (onto_first c []) ≡ [ [ c ] ]
+      go true = refl
+      go false = refl
+  first_piece before c [] (d ∷ others) after _ (inl none) = absurd (cc only none)
+  first_piece before c [] (d ∷ others) after _ (inr is) = rw is refl
+  first_piece before c (d ∷ passed) others after (isn't, later) stops =
+      let whole = append_assoc passed others after in
+      let isn't_here : cuts (c ∷ before) (d ∷ (passed ++ others) ++ after) ≡ false =
+        ap (λ it. cuts (c ∷ before) (d ∷ it)) whole ∙ isn't in
+      rw isn't_here (ap (onto_first c) (first_piece (c ∷ before) d passed others after later stops))
+
+  -- A cut splits a part's pieces in two.
+  pub cut-append : (before xs ys after : List ℕ) →
+      (xs ≡ []) ⊎ (cuts (pushed xs before) (ys ++ after) ≡ true) →
+      cut cuts before (xs ++ ys) after ≡ cut cuts before xs (ys ++ after) ++ cut cuts (pushed xs before) ys after
+  cut-append _ [] _ _ _ = refl
+  cut-append _ (_ ∷ _) _ _ (inl none) = absurd (cc only none)
+  cut-append before (c ∷ []) ys after (inr is) = rw is refl
+  cut-append before (c ∷ d ∷ xs) ys after (inr is) =
+      let later = cut-append (c ∷ before) (d ∷ xs) ys after (inr is) in
+      let whole = append_assoc (d ∷ xs) ys after in
+      (λ i. cond (cuts (c ∷ before) (whole i)) ([ c ] ∷ later i) (onto_first c (later i)))
+      ∙ go (cuts (c ∷ before) (d ∷ xs ++ (ys ++ after))) (cut cuts (c ∷ before) (d ∷ xs) (ys ++ after))
+          (cut cuts (pushed xs (d ∷ c ∷ before)) ys after)
+          (some (d ∷ xs) (c ∷ before) (ys ++ after) (λ none. absurd (cc only none)))
+    where
+      some : (part before after : List ℕ) → (part ≡ [] → ⊥) → cut cuts before part after ≡ [] → ⊥
+      some [] _ _ isn't _ = isn't refl
+      some (e ∷ part) before after _ none = each (cuts (e ∷ before) (part ++ after)) (cut cuts (e ∷ before) part after) none
+        where
+          each : (b : Bool) (rest : List (List ℕ)) → cond b ([ e ] ∷ rest) (onto_first e rest) ≡ [] → ⊥
+          each true _ none = absurd (cc only none)
+          each false [] none = absurd (cc only none)
+          each false (_ ∷ _) none = absurd (cc only none)
+      go : (b : Bool) (one two : List (List ℕ)) → (one ≡ [] → ⊥) →
+          cond b ([ c ] ∷ (one ++ two)) (onto_first c (one ++ two)) ≡ cond b ([ c ] ∷ one) (onto_first c one) ++ two
+      go true _ _ _ = refl
+      go false [] _ isn't = absurd (isn't refl)
+      go false (_ ∷ _) _ _ = refl
+
+  -- A part that nothing cuts is one piece.
+  pub one_piece : (before : List ℕ) (c : ℕ) (part after : List ℕ) → NoCut cuts (c ∷ before) part after →
+      cut cuts before (c ∷ part) after ≡ [ c ∷ part ]
+  one_piece before c part after no_cut =
+      ap (λ it. cut cuts before (c ∷ it) after) (sym (append-nil part)) ∙ first_piece before c part [] after no_cut (inl refl)

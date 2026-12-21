@@ -1,0 +1,137 @@
+// Copyright 2026 The unicode-segmentation-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! A place in a text that moves from one grapheme cluster boundary to the next.
+
+ghost { from Rattle.unicode_segmentation.specs.Cutting use Cursor, IsPlace, cuts_at, moved, next_cut, previous_cut };
+
+use std::marker::Model;
+
+use crate::pieces::Pieces;
+use crate::rules::{judge, row, state_after, step};
+
+/// Why a cursor can't answer.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum GraphemeIncomplete {
+    /// Never given here, since a cursor always gets the whole text.
+    PreContext(usize),
+    /// Never given here either.
+    PrevChunk,
+    /// Nor is this.
+    NextChunk,
+    /// The cursor is not at a place between two characters of the text, or the call did not give the whole text.
+    InvalidOffset,
+}
+
+/// A place in a text. Each call has to give the whole text, with 0 as `chunk_start`.
+#[derive(Clone, Debug, Drop)]
+pub struct GraphemeCursor {
+    offset: usize,
+    len: usize,
+    is_extended: bool,
+}
+
+impl Model for GraphemeCursor {
+    ghost Value = { Cursor };
+    ghost GraphemeCursor = {
+        λ offset len is_extended. record { offset = offset; len = len; is_extended = is_extended }
+    };
+}
+
+#[inline]
+fn is_whole(chunk: &str, chunk_start: usize, len: usize) -> bool
+    ensures { result ≡ true ↔ (chunk_start ≡ 0) × (length chunk.now ≡ len) }
+{
+    chunk_start == 0 && chunk.len() == len
+}
+
+impl GraphemeCursor {
+    /// A cursor at byte `offset` of a text of `len` bytes.
+    #[inline]
+    pub fn new(offset: usize, len: usize, is_extended: bool) -> GraphemeCursor
+        ensures { result ≡ record { offset = offset; len = len; is_extended = is_extended } }
+    {
+        GraphemeCursor { offset, len, is_extended }
+    }
+
+    /// Moves to another place in the same text.
+    #[inline]
+    pub fn set_cursor(&mut self, offset: usize)
+        ensures { self.new ≡ moved self.old offset }
+    {
+        self.offset = offset;
+    }
+
+    #[inline]
+    pub fn cur_cursor(&self) -> usize
+        ensures { result ≡ self.now.offset }
+    {
+        self.offset
+    }
+
+    /// Whether the rules cut where the cursor is.
+    pub fn is_boundary(&mut self, chunk: &str, chunk_start: usize) -> Result<bool, GraphemeIncomplete>
+        ensures stays { self.new ≡ self.old }
+        ensures inside {
+            IsPlace self.old chunk.now chunk_start
+            → result ≡ Ok (cuts_at self.old.is_extended chunk.now self.old.offset)
+        }
+        ensures outside { ¬ IsPlace self.old chunk.now chunk_start → result ≡ Err types.InvalidOffset }
+    {
+        if !is_whole(chunk, chunk_start, self.len) {
+            return Err(GraphemeIncomplete::InvalidOffset);
+        }
+        if !chunk.is_char_boundary(self.offset) {
+            return Err(GraphemeIncomplete::InvalidOffset);
+        }
+        let mut chars = chunk[self.offset..].chars();
+        let Some(c) = chars.next() else { return Ok(true) };
+        let step = step::<0>(state_after::<0>(&chunk[..self.offset]), row::<0>(c));
+        Ok(judge::<0>(step / 32, chars.as_str(), self.is_extended))
+    }
+
+    /// Moves to the next break and gives its place. At the end of the text there is none.
+    pub fn next_boundary(&mut self, chunk: &str, chunk_start: usize) -> Result<Option<usize>, GraphemeIncomplete>
+        ensures inside {
+            IsPlace self.old chunk.now chunk_start
+            → result ≡ Ok (next_cut self.old.is_extended chunk.now self.old.offset)
+        }
+        ensures outside { ¬ IsPlace self.old chunk.now chunk_start → result ≡ Err types.InvalidOffset }
+        ensures moves { (at : ℕ) → result ≡ Ok (Some at) → self.new ≡ moved self.old at }
+        ensures stays { ((at : ℕ) → result ≢ Ok (Some at)) → self.new ≡ self.old }
+    {
+        if !is_whole(chunk, chunk_start, self.len) {
+            return Err(GraphemeIncomplete::InvalidOffset);
+        }
+        if !chunk.is_char_boundary(self.offset) {
+            return Err(GraphemeIncomplete::InvalidOffset);
+        }
+        let mut pieces = Pieces::<0>::part(chunk, self.offset, chunk.len(), self.is_extended);
+        let Some(piece) = pieces.take_first() else { return Ok(None) };
+        let at = piece.start + piece.text.len();
+        self.offset = at;
+        Ok(Some(at))
+    }
+
+    /// Moves to the last break before the cursor and gives its place. At the start of the text there is none.
+    pub fn prev_boundary(&mut self, chunk: &str, chunk_start: usize) -> Result<Option<usize>, GraphemeIncomplete>
+        ensures inside {
+            IsPlace self.old chunk.now chunk_start
+            → result ≡ Ok (previous_cut self.old.is_extended chunk.now self.old.offset)
+        }
+        ensures outside { ¬ IsPlace self.old chunk.now chunk_start → result ≡ Err types.InvalidOffset }
+        ensures moves { (at : ℕ) → result ≡ Ok (Some at) → self.new ≡ moved self.old at }
+        ensures stays { ((at : ℕ) → result ≢ Ok (Some at)) → self.new ≡ self.old }
+    {
+        if !is_whole(chunk, chunk_start, self.len) {
+            return Err(GraphemeIncomplete::InvalidOffset);
+        }
+        if !chunk.is_char_boundary(self.offset) {
+            return Err(GraphemeIncomplete::InvalidOffset);
+        }
+        let mut pieces = Pieces::<0>::part(chunk, 0, self.offset, self.is_extended);
+        let Some(piece) = pieces.take_last() else { return Ok(None) };
+        self.offset = piece.start;
+        Ok(Some(piece.start))
+    }
+}

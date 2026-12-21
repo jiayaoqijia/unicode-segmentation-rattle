@@ -1,0 +1,72 @@
+-- Copyright 2026 The unicode-segmentation-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Known values, which the proof checker computes from the definition. Most are from the annex or from Unicode's tests.
+
+from Prim.Native.Nat use ℕ
+from Rattle.unicode_segmentation.specs use
+    Grapheme_Cluster_Break, Indic_Conjunct_Break, Sentence_Break, Word_Break, grapheme_break, is_pictographic, pieces,
+    sentence_break, word_break
+from Rattle.unicode_segmentation.specs.Data.Characters use pictographic_ranges
+from Rattle.unicode_segmentation.specs.Data.Graphemes use conjunct_ranges, grapheme_ranges
+from Rattle.unicode_segmentation.specs.Data.Sentences use sentence_ranges
+from Rattle.unicode_segmentation.specs.Data.Words use word_ranges
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev clusters : List ℕ → List (List ℕ)
+clusters = pieces (grapheme_break true) []
+
+abbrev legacy_clusters : List ℕ → List (List ℕ)
+legacy_clusters = pieces (grapheme_break false) []
+
+abbrev words : List ℕ → List (List ℕ)
+words = pieces word_break []
+
+abbrev sentences : List ℕ → List (List ℕ)
+sentences = pieces sentence_break []
+
+-- CR LF stays whole, and a mark stays with its letter but not with a line end.
+lines : clusters [ 0x61, 0x300, 0xD, 0xA, 0x300 ] ≡ [ [ 0x61, 0x300 ], [ 0xD, 0xA ], [ 0x300 ] ]
+unfolding Grapheme_Cluster_Break Indic_Conjunct_Break is_pictographic grapheme_ranges conjunct_ranges pictographic_ranges
+lines = refl
+
+-- Three regional indicators are a flag and a half.
+flags : clusters [ 0x1F1E6, 0x1F1E7, 0x1F1E8 ] ≡ [ [ 0x1F1E6, 0x1F1E7 ], [ 0x1F1E8 ] ]
+unfolding Grapheme_Cluster_Break Indic_Conjunct_Break is_pictographic grapheme_ranges conjunct_ranges pictographic_ranges
+flags = refl
+
+-- A person, a skin tone, a joiner and a microscope
+scientist : clusters [ 0x1F469, 0x1F3FD, 0x200D, 0x1F52C ] ≡ [ [ 0x1F469, 0x1F3FD, 0x200D, 0x1F52C ] ]
+unfolding Grapheme_Cluster_Break Indic_Conjunct_Break is_pictographic grapheme_ranges conjunct_ranges pictographic_ranges
+scientist = refl
+
+-- KA, the sign that joins, TA: one extended cluster, and two legacy ones
+conjunct : clusters [ 0x915, 0x94D, 0x924 ] ≡ [ [ 0x915, 0x94D, 0x924 ] ]
+unfolding Grapheme_Cluster_Break Indic_Conjunct_Break is_pictographic grapheme_ranges conjunct_ranges pictographic_ranges
+conjunct = refl
+
+conjunct_before : legacy_clusters [ 0x915, 0x94D, 0x924 ] ≡ [ [ 0x915, 0x94D ], [ 0x924 ] ]
+unfolding Grapheme_Cluster_Break Indic_Conjunct_Break is_pictographic grapheme_ranges conjunct_ranges pictographic_ranges
+conjunct_before = refl
+
+-- can't 3.5
+cannot : words [ 0x63, 0x61, 0x6E, 0x27, 0x74, 0x20, 0x33, 0x2E, 0x35 ]
+    ≡ [ [ 0x63, 0x61, 0x6E, 0x27, 0x74 ], [ 0x20 ], [ 0x33, 0x2E, 0x35 ] ]
+unfolding Word_Break is_pictographic word_ranges pictographic_ranges
+cannot = refl
+
+-- An apostrophe at the end is no part of the word: as'
+quote_at_end : words [ 0x61, 0x73, 0x27 ] ≡ [ [ 0x61, 0x73 ], [ 0x27 ] ]
+unfolding Word_Break is_pictographic word_ranges pictographic_ranges
+quote_at_end = refl
+
+-- "A. b" goes on, since a lowercase letter follows, and "A. B" doesn't.
+goes_on : sentences [ 0x41, 0x2E, 0x20, 0x62 ] ≡ [ [ 0x41, 0x2E, 0x20, 0x62 ] ]
+unfolding Sentence_Break sentence_ranges
+goes_on = refl
+
+ends : sentences [ 0x41, 0x2E, 0x20, 0x42 ] ≡ [ [ 0x41, 0x2E, 0x20 ], [ 0x42 ] ]
+unfolding Sentence_Break sentence_ranges
+ends = refl

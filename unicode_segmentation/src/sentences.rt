@@ -1,0 +1,132 @@
+// Copyright 2026 The unicode-segmentation-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Iterators over a text's sentences.
+
+ghost { from Rattle.core.specs.Traits.Iterator use Lifted, YieldsFirstBy };
+ghost { from Rattle.core.specs.Traits.Iterator.Remaining use from_first };
+ghost { from Rattle.unicode_segmentation.specs use numbered, only_with, sentence_bounds, sentences, texts };
+
+use std::marker::Model;
+
+use crate::pieces::Pieces;
+
+/// What is between the sentence boundaries of a text, from [`split_sentence_bounds`](crate::UnicodeSegmentation::split_sentence_bounds).
+#[derive(Clone, Drop)]
+pub struct USentenceBounds<'a> {
+    pieces: Pieces<'a, 2>,
+}
+
+impl<'a> Model for USentenceBounds<'a> {
+    ghost Value = { List (List ℕ) };
+    ghost USentenceBounds = { λ pieces. texts pieces };
+}
+
+impl<'a> USentenceBounds<'a> {
+    #[inline]
+    pub(crate) fn new(text: &'a str) -> USentenceBounds<'a>
+        ensures { result ≡ sentence_bounds text.now }
+    {
+        USentenceBounds { pieces: Pieces::new(text, true) }
+    }
+}
+
+impl<'a> Iterator for USentenceBounds<'a> {
+    type Item = &'a str;
+
+    ghost next_gives = { Lifted (YieldsFirstBy λ item. item.now) };
+    ghost remaining = { from_first λ item. item.now };
+
+    #[inline]
+    fn next(&mut self) -> Option<&'a str> {
+        match self.pieces.take_first() {
+            Some(piece) => Some(piece.text),
+            None => None,
+        }
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.pieces.size_hint()
+    }
+}
+
+/// The same with their places, from [`split_sentence_bound_indices`](crate::UnicodeSegmentation::split_sentence_bound_indices).
+#[derive(Clone, Drop)]
+pub struct USentenceBoundIndices<'a> {
+    pieces: Pieces<'a, 2>,
+}
+
+impl<'a> Model for USentenceBoundIndices<'a> {
+    ghost Value = { List (ℕ × List ℕ) };
+    ghost USentenceBoundIndices = { λ pieces. pieces };
+}
+
+impl<'a> USentenceBoundIndices<'a> {
+    #[inline]
+    pub(crate) fn new(text: &'a str) -> USentenceBoundIndices<'a>
+        ensures { result ≡ numbered 0 (sentence_bounds text.now) }
+    {
+        USentenceBoundIndices { pieces: Pieces::new(text, true) }
+    }
+}
+
+impl<'a> Iterator for USentenceBoundIndices<'a> {
+    type Item = (usize, &'a str);
+
+    ghost next_gives = { Lifted (YieldsFirstBy λ item. (item.0, item.1.now)) };
+    ghost remaining = { from_first λ item. (item.0, item.1.now) };
+
+    #[inline]
+    fn next(&mut self) -> Option<(usize, &'a str)> {
+        match self.pieces.take_first() {
+            Some(piece) => Some((piece.start, piece.text)),
+            None => None,
+        }
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.pieces.size_hint()
+    }
+}
+
+/// The sentences of a text, from [`unicode_sentences`](crate::UnicodeSegmentation::unicode_sentences).
+#[derive(Clone, Drop)]
+pub struct UnicodeSentences<'a> {
+    pieces: Pieces<'a, 2>,
+}
+
+impl<'a> Model for UnicodeSentences<'a> {
+    ghost Value = { List (List ℕ) };
+    ghost UnicodeSentences = { λ pieces. texts (only_with specs.has_alphanumeric pieces) };
+}
+
+impl<'a> UnicodeSentences<'a> {
+    #[inline]
+    pub(crate) fn new(text: &'a str) -> UnicodeSentences<'a>
+        ensures { result ≡ texts (sentences text.now) }
+    {
+        UnicodeSentences { pieces: Pieces::new(text, true) }
+    }
+}
+
+impl<'a> Iterator for UnicodeSentences<'a> {
+    type Item = &'a str;
+
+    ghost next_gives = { Lifted (YieldsFirstBy λ item. item.now) };
+    ghost remaining = { from_first λ item. item.now };
+
+    #[inline]
+    fn next(&mut self) -> Option<&'a str> {
+        match self.pieces.take_first_word() {
+            Some(piece) => Some(piece.text),
+            None => None,
+        }
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (0, self.pieces.size_hint().1)
+    }
+}

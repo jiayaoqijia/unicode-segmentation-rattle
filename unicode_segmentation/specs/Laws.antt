@@ -1,0 +1,12 @@
+-- Copyright 2026 The unicode-segmentation-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+pub mod Bits
+pub mod Cutting
+pub mod Listing
+pub mod Placing
+pub mod Reading
+pub mod Running
+pub mod Table
+pub mod Taking
+pub mod Trees

@@ -1,0 +1,9 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "example",
+    deps = [
+        "//unicode_segmentation:unicode_segmentation",
+        "@rattle//library/std",
+    ],
+)

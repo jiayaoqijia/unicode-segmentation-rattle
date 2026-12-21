@@ -1,0 +1,234 @@
+-- Copyright 2026 The unicode-segmentation-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the tables say of the rules, for each of the three kinds of piece.
+from RattleGenerated.Prelude use ThisTarget
+mod Rules {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsScalar
+from Rattle.unicode_segmentation.crate.contracts {𝓁} use
+    tables-GRAPHEME_INDEX-value, tables-GRAPHEME_PAIRS-value, tables-GRAPHEME_ROWS-value, tables-GRAPHEME_SETTLED-value,
+    tables-GRAPHEME_STEPS-value, tables-SENTENCE_INDEX-value, tables-SENTENCE_ROWS-value, tables-SENTENCE_STEPS-value,
+    tables-WORD_INDEX-value, tables-WORD_PAIRS-value, tables-WORD_ROWS-value, tables-WORD_SETTLED-value,
+    tables-WORD_STEPS-value
+from Rattle.unicode_segmentation.specs use
+    Grapheme_Cluster_Break, Indic_Conjunct_Break, Sentence_Break, Word_Break, is_alphanumeric, is_pictographic, value_in
+from Rattle.unicode_segmentation.specs.Cutting use IsRow, IsStep, IsVerdict, Knows, breaks, judgement
+from Rattle.unicode_segmentation.specs.Data.Characters use alphabetic_ranges, number_ranges, pictographic_ranges
+from Rattle.unicode_segmentation.specs.Data.Graphemes use conjunct_ranges, grapheme_ranges
+from Rattle.unicode_segmentation.specs.Data.Sentences use sentence_ranges
+from Rattle.unicode_segmentation.specs.Data.Words use word_ranges
+from Rattle.unicode_segmentation.specs.Laws.Table use kind_at, kinds_under, row_in, row_of, shown_is, under_at, unpacked
+from native.Bool use eqb, leb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+use Rattle.unicode_segmentation.crate.proofs.Tables {𝓁} as tables
+use Rattle.unicode_segmentation.specs.Machines.Graphemes as g
+use Rattle.unicode_segmentation.specs.Machines.Graphemes.Data as gd
+use Rattle.unicode_segmentation.specs.Machines.Sentences as s
+use Rattle.unicode_segmentation.specs.Machines.Sentences.Data as sd
+use Rattle.unicode_segmentation.specs.Machines.Words as w
+use Rattle.unicode_segmentation.specs.Machines.Words.Data as wd
+
+-- ---- Rows
+
+abbrev pub index_of : (rules : ℕ) → List ℕ
+index_of zero = tables-GRAPHEME_INDEX-value
+index_of (suc zero) = tables-WORD_INDEX-value
+index_of (suc (suc _)) = tables-SENTENCE_INDEX-value
+
+abbrev pub rows_of : (rules : ℕ) → List ℕ
+rows_of zero = tables-GRAPHEME_ROWS-value
+rows_of (suc zero) = tables-WORD_ROWS-value
+rows_of (suc (suc _)) = tables-SENTENCE_ROWS-value
+
+kind_small : (index words : List ℕ) (bound c : ℕ) → 0 < bound → kinds_under bound (unpacked words) ≡ true →
+    row_of index (unpacked words) c % 32 < bound
+kind_small index words bound c some under = go (ltb c 0x40000) (leb 0xE0000 c && ltb c 0xE1000)
+  where
+    go : (b1 b2 : Bool) →
+        cond b1 (row_in index (unpacked words) (c / 64) (c % 64))
+            (cond b2 (row_in index (unpacked words) (4096 + (c - 0xE0000) / 64) (c % 64)) 0) % 32 < bound
+    go true _ = kind_at bound (unpacked words) _ some under
+    go false true = kind_at bound (unpacked words) _ some under
+    go false false = some
+
+pub grapheme_row : (c : ℕ) → c < 0x110000 →
+    g.IsKind (row_of tables-GRAPHEME_INDEX-value (unpacked tables-GRAPHEME_ROWS-value) c % 32) c
+unfolding is_pictographic Grapheme_Cluster_Break Indic_Conjunct_Break
+grapheme_row c fine = record {
+  small = kind_small tables-GRAPHEME_INDEX-value tables-GRAPHEME_ROWS-value gd.kinds c omega tables.grapheme_kinds;
+  grapheme = sym (shown_is _ _ _ _ _ _ tables.grapheme_fits tables.grapheme_even refl c fine);
+  conjunct = sym (shown_is _ _ _ _ _ _ tables.conjunct_fits tables.grapheme_even refl c fine);
+  pictographic =
+    ap (λ it. eqb it 1) (sym (shown_is _ _ _ _ _ _ tables.pictographic_fits tables.grapheme_even refl c fine));
+}
+
+-- Two flags over the kind, one for letters and one for numbers.
+flags_are : (row alphabetic number : ℕ) → row / 32 % 2 ≡ alphabetic → row / 64 ≡ number → number < 2 →
+    leb 32 row ≡ (eqb alphabetic 1 || eqb number 1)
+flags_are row alphabetic number a b small = grind only (a, b, small)
+
+abbrev all_ones : List (ℕ × ℕ × ℕ) → Bool
+all_ones [] = true
+all_ones ((_, _, value) ∷ rest) = eqb value 1 && all_ones rest
+
+number_small : (ranges : List (ℕ × ℕ × ℕ)) (c : ℕ) → all_ones ranges ≡ true → value_in ranges c < 2
+number_small [] _ _ = omega
+number_small ((from, to, value) ∷ rest) c ones =
+    go (leb from c && leb c to) (number_small rest c (grind_qf only ones)) (grind only ones)
+  where
+    go : (b : Bool) → value_in rest c < 2 → value ≡ 1 → cond b value (value_in rest c) < 2
+    go true _ is = omega only is
+    go false later _ = later
+
+pub word_row : (c : ℕ) → c < 0x110000 →
+    let row = row_of tables-WORD_INDEX-value (unpacked tables-WORD_ROWS-value) c in
+    w.IsKind (row % 32) c × (leb 32 row ≡ is_alphanumeric c)
+unfolding is_pictographic is_alphanumeric Word_Break number_ranges
+word_row c fine = (record {
+  small = kind_small tables-WORD_INDEX-value tables-WORD_ROWS-value wd.kinds c omega tables.word_kinds;
+  word = sym (shown_is _ _ _ _ _ _ tables.word_fits tables.word_even refl c fine);
+  pictographic =
+    ap (λ it. eqb it 1) (sym (shown_is _ _ _ _ _ _ tables.word_pictographic_fits tables.word_even refl c fine));
+}, flags_are _ _ _ (shown_is _ _ _ _ _ _ tables.word_alphabetic_fits tables.word_even refl c fine)
+      (shown_is _ _ _ _ _ _ tables.word_number_fits tables.word_even refl c fine)
+      (number_small number_ranges c refl))
+
+pub sentence_row : (c : ℕ) → c < 0x110000 →
+    let row = row_of tables-SENTENCE_INDEX-value (unpacked tables-SENTENCE_ROWS-value) c in
+    s.IsKind (row % 32) c × (leb 32 row ≡ is_alphanumeric c)
+unfolding is_alphanumeric Sentence_Break number_ranges
+sentence_row c fine = (record {
+  small = kind_small tables-SENTENCE_INDEX-value tables-SENTENCE_ROWS-value sd.kinds c omega tables.sentence_kinds;
+  sentence = sym (shown_is _ _ _ _ _ _ tables.sentence_fits tables.sentence_even refl c fine);
+}, flags_are _ _ _ (shown_is _ _ _ _ _ _ tables.sentence_alphabetic_fits tables.sentence_even refl c fine)
+      (shown_is _ _ _ _ _ _ tables.sentence_number_fits tables.sentence_even refl c fine)
+      (number_small number_ranges c refl))
+
+-- From 2 on, it is all about sentences.
+pub index_same : (rules : ℕ) → 2 ≤ rules → index_of rules ≡ index_of 2
+index_same zero some = absurd (omega only some)
+index_same (suc zero) some = absurd (omega only some)
+index_same (suc (suc _)) _ = refl
+
+pub rows_same : (rules : ℕ) → 2 ≤ rules → rows_of rules ≡ rows_of 2
+rows_same zero some = absurd (omega only some)
+rows_same (suc zero) some = absurd (omega only some)
+rows_same (suc (suc _)) _ = refl
+
+pub in_rows : (rules block place : ℕ) → block < 4160 → place < 64 →
+    get_or (index_of rules) block 0 * 64 + place < length (rows_of rules) * 8
+in_rows zero block place less inside =
+    let size : length tables-GRAPHEME_ROWS-value ≡ 1904 = refl in
+    let under = under_at gd.blocks tables-GRAPHEME_INDEX-value block tables.grapheme_blocks (omega only less) in
+    omega only (size, under, inside)
+in_rows (suc zero) block place less inside =
+    let size : length tables-WORD_ROWS-value ≡ 3208 = refl in
+    let under = under_at wd.blocks tables-WORD_INDEX-value block tables.word_blocks (omega only less) in
+    omega only (size, under, inside)
+in_rows (suc (suc _)) block place less inside =
+    let size : length tables-SENTENCE_ROWS-value ≡ 3112 = refl in
+    let under = under_at sd.blocks tables-SENTENCE_INDEX-value block tables.sentence_blocks (omega only less) in
+    omega only (size, under, inside)
+
+pub row_is : (rules c : ℕ) → c < 0x110000 → IsRow rules (row_of (index_of rules) (unpacked (rows_of rules)) c) c
+row_is zero = grapheme_row
+row_is (suc zero) = word_row
+row_is (suc (suc _)) = sentence_row
+
+-- ---- Steps
+
+abbrev pub steps_of : (rules : ℕ) → List ℕ
+steps_of zero = tables-GRAPHEME_STEPS-value
+steps_of (suc zero) = tables-WORD_STEPS-value
+steps_of (suc (suc _)) = tables-SENTENCE_STEPS-value
+
+pub steps_same : (rules : ℕ) → 2 ≤ rules → steps_of rules ≡ steps_of 2
+steps_same zero some = absurd (omega only some)
+steps_same (suc zero) some = absurd (omega only some)
+steps_same (suc (suc _)) _ = refl
+
+pub step_is : (rules state row : ℕ) → IsStep rules state row (get_or (steps_of rules) (state * 32 + row % 32) 0)
+step_is zero state row before c is knows =
+    (g.knows_next tables-GRAPHEME_STEPS-value tables.grapheme_steps state (row % 32) c before knows is,
+    λ is_extended after.
+      g.judged_is tables-GRAPHEME_STEPS-value tables.grapheme_steps is_extended state (row % 32) c before after knows is)
+step_is (suc zero) state row before c is knows =
+    (w.knows_next tables-WORD_STEPS-value tables.word_steps state (row % 32) c before knows is.0,
+    λ _ after. w.judged_is tables-WORD_STEPS-value tables.word_steps state (row % 32) c before after knows is.0)
+step_is (suc (suc _)) state row before c is knows =
+    (s.knows_next tables-SENTENCE_STEPS-value tables.sentence_steps state (row % 32) c before knows is.0,
+    λ _ after. s.judged_is tables-SENTENCE_STEPS-value tables.sentence_steps state (row % 32) c before after knows is.0)
+
+pub knows_start : (rules : ℕ) → Knows rules 0 []
+knows_start zero = g.knows_start
+knows_start (suc zero) = w.knows_start
+knows_start (suc (suc _)) = s.knows_start
+
+pub knows_small : (rules state : ℕ) (before : List ℕ) → Knows rules state before → state < 32
+knows_small zero _ _ knows = omega only knows.small
+knows_small (suc zero) _ _ knows = omega only knows.small
+knows_small (suc (suc _)) _ _ knows = omega only knows.small
+
+scalar_small : (c : ℕ) → IsScalar c → c < 0x110000
+scalar_small _ (inl low) = omega only low
+scalar_small _ (inr high) = high.1
+
+-- Any text has a state.
+pub some_state : (rules : ℕ) (before : List ℕ) → AreScalars before → (state : ℕ) × Knows rules state before
+some_state rules [] _ = (0, knows_start rules)
+some_state rules (c ∷ before) (is, are) =
+    let (state, knows) = some_state rules before are in
+    let row = row_of (index_of rules) (unpacked (rows_of rules)) c in
+    (get_or (steps_of rules) (state * 32 + row % 32) 0 % 32,
+    (step_is rules state row before c (row_is rules c (scalar_small c is)) knows).0)
+
+-- ---- What the text before doesn't matter for
+
+abbrev pub settled_of : (rules : ℕ) → List ℕ
+settled_of zero = tables-GRAPHEME_SETTLED-value
+settled_of (suc _) = tables-WORD_SETTLED-value
+
+abbrev pub pairs_of : (rules : ℕ) → List ℕ
+pairs_of zero = tables-GRAPHEME_PAIRS-value
+pairs_of (suc _) = tables-WORD_PAIRS-value
+
+pub settled_knows : (rules row c : ℕ) (before : List ℕ) → rules < 2 → IsRow rules row c → AreScalars before →
+    get_or (settled_of rules) (row % 32) 0 ≢ 255 → Knows rules (get_or (settled_of rules) (row % 32) 0) (c ∷ before)
+settled_knows (suc (suc _)) _ _ _ less _ _ _ = absurd (omega only less)
+settled_knows zero row c before _ is are isn't =
+    let (state, knows) = some_state 0 before are in
+    subst (λ it. Knows 0 it (c ∷ before))
+      (g.settled_is tables-GRAPHEME_STEPS-value tables-GRAPHEME_SETTLED-value state (row % 32) tables.grapheme_settled
+        is.small knows.small isn't)
+      (step_is 0 state row before c is knows).0
+settled_knows (suc zero) row c before _ is are isn't =
+    let (state, knows) = some_state 1 before are in
+    subst (λ it. Knows 1 it (c ∷ before))
+      (w.settled_is tables-WORD_STEPS-value tables-WORD_SETTLED-value state (row % 32) tables.word_settled is.0.small
+        knows.small isn't)
+      (step_is 1 state row before c is knows).0
+
+pub pair_knows : (rules one two c d : ℕ) (before : List ℕ) → rules < 2 → IsRow rules one c → IsRow rules two d →
+    AreScalars before → get_or (pairs_of rules) (one % 32 * 32 + two % 32) 0 ≢ 7 →
+    IsVerdict rules (get_or (pairs_of rules) (one % 32 * 32 + two % 32) 0) (c ∷ before) d
+pair_knows (suc (suc _)) _ _ _ _ _ less _ _ _ _ = absurd (omega only less)
+pair_knows zero one two c d before _ is also are isn't =
+    let (state, knows) = some_state 0 before are in
+    let next = get_or tables-GRAPHEME_STEPS-value (state * 32 + one % 32) 0 % 32 in
+    subst (λ it. IsVerdict 0 it (c ∷ before) d)
+      (g.pair_is tables-GRAPHEME_STEPS-value tables-GRAPHEME_PAIRS-value state (one % 32) (two % 32) tables.grapheme_pairs
+        is.small also.small knows.small isn't)
+      (step_is 0 next two (c ∷ before) d also (step_is 0 state one before c is knows).0).1
+pair_knows (suc zero) one two c d before _ is also are isn't =
+    let (state, knows) = some_state 1 before are in
+    let next = get_or tables-WORD_STEPS-value (state * 32 + one % 32) 0 % 32 in
+    subst (λ it. IsVerdict 1 it (c ∷ before) d)
+      (w.pair_is tables-WORD_STEPS-value tables-WORD_PAIRS-value state (one % 32) (two % 32) tables.word_pairs is.0.small
+        also.0.small knows.small isn't)
+      (step_is 1 next two (c ∷ before) d also (step_is 1 state one before c is knows).0).1

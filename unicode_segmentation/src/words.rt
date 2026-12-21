@@ -1,0 +1,241 @@
+// Copyright 2026 The unicode-segmentation-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Iterators over a text's words, and over all that is between word boundaries.
+
+ghost { from Rattle.core.specs.Traits.Iterator use Lifted, YieldsFirstBy, YieldsLastBy };
+ghost { from Rattle.core.specs.Traits.Iterator.Remaining use from_first, from_last };
+ghost { from Rattle.unicode_segmentation.specs use joined, numbered, only_with, texts, word_bounds, word_indices };
+ghost { from Rattle.unicode_segmentation.specs.Cutting use text_of };
+
+use std::marker::Model;
+
+use crate::pieces::Pieces;
+
+/// What is between the word boundaries of a text, from [`split_word_bounds`](crate::UnicodeSegmentation::split_word_bounds).
+#[derive(Clone, Drop)]
+pub struct UWordBounds<'a> {
+    pieces: Pieces<'a, 1>,
+}
+
+impl<'a> Model for UWordBounds<'a> {
+    ghost Value = { List (List ℕ) };
+    ghost UWordBounds = { λ pieces. texts pieces };
+}
+
+impl<'a> UWordBounds<'a> {
+    #[inline]
+    pub(crate) fn new(text: &'a str) -> UWordBounds<'a>
+        ensures { result ≡ word_bounds text.now }
+    {
+        UWordBounds { pieces: Pieces::new(text, true) }
+    }
+
+    /// The part of the text that is left.
+    #[inline]
+    pub fn as_str(&self) -> &'a str
+        ensures { result.now ≡ joined self.now }
+    {
+        self.pieces.as_str()
+    }
+}
+
+impl<'a> Iterator for UWordBounds<'a> {
+    type Item = &'a str;
+
+    ghost next_gives = { Lifted (YieldsFirstBy λ item. item.now) };
+    ghost remaining = { from_first λ item. item.now };
+
+    #[inline]
+    fn next(&mut self) -> Option<&'a str> {
+        match self.pieces.take_first() {
+            Some(piece) => Some(piece.text),
+            None => None,
+        }
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.pieces.size_hint()
+    }
+}
+
+impl<'a> DoubleEndedIterator for UWordBounds<'a> {
+    ghost next_back_gives = { Lifted (YieldsLastBy λ item. item.now) };
+    ghost remaining_back = { from_last λ item. item.now };
+
+    #[inline]
+    fn next_back(&mut self) -> Option<&'a str> {
+        match self.pieces.take_last() {
+            Some(piece) => Some(piece.text),
+            None => None,
+        }
+    }
+}
+
+/// The same with their places, from [`split_word_bound_indices`](crate::UnicodeSegmentation::split_word_bound_indices).
+#[derive(Clone, Drop)]
+pub struct UWordBoundIndices<'a> {
+    pieces: Pieces<'a, 1>,
+}
+
+impl<'a> Model for UWordBoundIndices<'a> {
+    ghost Value = { List (ℕ × List ℕ) };
+    ghost UWordBoundIndices = { λ pieces. pieces };
+}
+
+impl<'a> UWordBoundIndices<'a> {
+    #[inline]
+    pub(crate) fn new(text: &'a str) -> UWordBoundIndices<'a>
+        ensures { result ≡ numbered 0 (word_bounds text.now) }
+    {
+        UWordBoundIndices { pieces: Pieces::new(text, true) }
+    }
+
+    /// The part of the text that is left.
+    #[inline]
+    pub fn as_str(&self) -> &'a str
+        ensures { result.now ≡ text_of self.now }
+    {
+        self.pieces.as_str()
+    }
+}
+
+impl<'a> Iterator for UWordBoundIndices<'a> {
+    type Item = (usize, &'a str);
+
+    ghost next_gives = { Lifted (YieldsFirstBy λ item. (item.0, item.1.now)) };
+    ghost remaining = { from_first λ item. (item.0, item.1.now) };
+
+    #[inline]
+    fn next(&mut self) -> Option<(usize, &'a str)> {
+        match self.pieces.take_first() {
+            Some(piece) => Some((piece.start, piece.text)),
+            None => None,
+        }
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.pieces.size_hint()
+    }
+}
+
+impl<'a> DoubleEndedIterator for UWordBoundIndices<'a> {
+    ghost next_back_gives = { Lifted (YieldsLastBy λ item. (item.0, item.1.now)) };
+    ghost remaining_back = { from_last λ item. (item.0, item.1.now) };
+
+    #[inline]
+    fn next_back(&mut self) -> Option<(usize, &'a str)> {
+        match self.pieces.take_last() {
+            Some(piece) => Some((piece.start, piece.text)),
+            None => None,
+        }
+    }
+}
+
+/// The words of a text, from [`unicode_words`](crate::UnicodeSegmentation::unicode_words).
+#[derive(Clone, Drop)]
+pub struct UnicodeWords<'a> {
+    pieces: Pieces<'a, 1>,
+}
+
+impl<'a> Model for UnicodeWords<'a> {
+    ghost Value = { List (List ℕ) };
+    ghost UnicodeWords = { λ pieces. texts (only_with specs.has_alphanumeric pieces) };
+}
+
+impl<'a> UnicodeWords<'a> {
+    #[inline]
+    pub(crate) fn new(text: &'a str) -> UnicodeWords<'a>
+        ensures { result ≡ texts (word_indices text.now) }
+    {
+        UnicodeWords { pieces: Pieces::new(text, true) }
+    }
+}
+
+impl<'a> Iterator for UnicodeWords<'a> {
+    type Item = &'a str;
+
+    ghost next_gives = { Lifted (YieldsFirstBy λ item. item.now) };
+    ghost remaining = { from_first λ item. item.now };
+
+    #[inline]
+    fn next(&mut self) -> Option<&'a str> {
+        match self.pieces.take_first_word() {
+            Some(piece) => Some(piece.text),
+            None => None,
+        }
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (0, self.pieces.size_hint().1)
+    }
+}
+
+impl<'a> DoubleEndedIterator for UnicodeWords<'a> {
+    ghost next_back_gives = { Lifted (YieldsLastBy λ item. item.now) };
+    ghost remaining_back = { from_last λ item. item.now };
+
+    #[inline]
+    fn next_back(&mut self) -> Option<&'a str> {
+        match self.pieces.take_last_word() {
+            Some(piece) => Some(piece.text),
+            None => None,
+        }
+    }
+}
+
+/// The words of a text with their places, from [`unicode_word_indices`](crate::UnicodeSegmentation::unicode_word_indices).
+#[derive(Clone, Drop)]
+pub struct UnicodeWordIndices<'a> {
+    pieces: Pieces<'a, 1>,
+}
+
+impl<'a> Model for UnicodeWordIndices<'a> {
+    ghost Value = { List (ℕ × List ℕ) };
+    ghost UnicodeWordIndices = { λ pieces. only_with specs.has_alphanumeric pieces };
+}
+
+impl<'a> UnicodeWordIndices<'a> {
+    #[inline]
+    pub(crate) fn new(text: &'a str) -> UnicodeWordIndices<'a>
+        ensures { result ≡ word_indices text.now }
+    {
+        UnicodeWordIndices { pieces: Pieces::new(text, true) }
+    }
+}
+
+impl<'a> Iterator for UnicodeWordIndices<'a> {
+    type Item = (usize, &'a str);
+
+    ghost next_gives = { Lifted (YieldsFirstBy λ item. (item.0, item.1.now)) };
+    ghost remaining = { from_first λ item. (item.0, item.1.now) };
+
+    #[inline]
+    fn next(&mut self) -> Option<(usize, &'a str)> {
+        match self.pieces.take_first_word() {
+            Some(piece) => Some((piece.start, piece.text)),
+            None => None,
+        }
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (0, self.pieces.size_hint().1)
+    }
+}
+
+impl<'a> DoubleEndedIterator for UnicodeWordIndices<'a> {
+    ghost next_back_gives = { Lifted (YieldsLastBy λ item. (item.0, item.1.now)) };
+    ghost remaining_back = { from_last λ item. (item.0, item.1.now) };
+
+    #[inline]
+    fn next_back(&mut self) -> Option<(usize, &'a str)> {
+        match self.pieces.take_last_word() {
+            Some(piece) => Some((piece.start, piece.text)),
+            None => None,
+        }
+    }
+}

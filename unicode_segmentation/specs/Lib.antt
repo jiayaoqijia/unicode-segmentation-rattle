@@ -1,0 +1,352 @@
+-- Copyright 2026 The unicode-segmentation-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Where a text is cut into grapheme clusters, words and sentences: Unicode Standard Annex 29, revision 49, for Unicode
+-- 18.0.0. The rules' names and their order are the annex's, so that the two can be read side by side.
+--
+-- A place in a text is given by the characters before it, the nearest first, and those after it. A rule applies there
+-- or it doesn't, and the first rule that applies decides.
+
+pub mod Cutting
+pub mod Data
+pub mod Laws
+pub mod Machines
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use encode_all
+from Rattle.unicode_segmentation.specs.Data.Characters use alphabetic_ranges, number_ranges, pictographic_ranges
+from Rattle.unicode_segmentation.specs.Data.Graphemes use
+    CR, Control, Extend, InCB_Consonant, InCB_Extend, InCB_Linker, L, LF, LV, LVT, Prepend, Regional_Indicator,
+    SpacingMark, T, V, ZWJ, conjunct_ranges, grapheme_ranges
+from Rattle.unicode_segmentation.specs.Data.Sentences use sentence_ranges
+from Rattle.unicode_segmentation.specs.Data.Words use word_ranges
+from native.Bool use eqb, leb
+from native.List use length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+use Rattle.unicode_segmentation.specs.Data.Sentences as s
+use Rattle.unicode_segmentation.specs.Data.Words as w
+
+-- ---- Properties of a character
+
+-- The value of the range that has the character, or 0 if none has it.
+abbrev pub value_in : List (ℕ × ℕ × ℕ) → (c : ℕ) → ℕ
+value_in [] _ = 0
+value_in ((from, to, value) ∷ rest) c = cond (leb from c && leb c to) value (value_in rest c)
+
+unfoldable pub Grapheme_Cluster_Break : (c : ℕ) → ℕ
+Grapheme_Cluster_Break = value_in grapheme_ranges
+
+unfoldable pub Indic_Conjunct_Break : (c : ℕ) → ℕ
+Indic_Conjunct_Break = value_in conjunct_ranges
+
+unfoldable pub Word_Break : (c : ℕ) → ℕ
+Word_Break = value_in word_ranges
+
+unfoldable pub Sentence_Break : (c : ℕ) → ℕ
+Sentence_Break = value_in sentence_ranges
+
+unfoldable pub is_pictographic : (c : ℕ) → Bool
+is_pictographic c = eqb (value_in pictographic_ranges c) 1
+
+-- Alphabetic, or a number by its General_Category.
+unfoldable pub is_alphanumeric : (c : ℕ) → Bool
+is_alphanumeric c = eqb (value_in alphabetic_ranges c) 1 || eqb (value_in number_ranges c) 1
+
+-- ---- What a rule can ask of the characters on one side of a place, the nearest first
+
+abbrev pub Class : Type 0
+Class = (c : ℕ) → Bool
+
+abbrev pub one_of : List ℕ → ℕ → Bool
+one_of [] _ = false
+one_of (value ∷ others) it = eqb it value || one_of others it
+
+abbrev pub is_empty : List ℕ → Bool
+is_empty [] = true
+is_empty (_ ∷ _) = false
+
+-- The nearest character is of this class.
+abbrev pub near : Class → List ℕ → Bool
+near _ [] = false
+near is (c ∷ _) = is c
+
+-- The nearest is of one class, and the one behind it of another.
+abbrev pub near_two : (first second : Class) → List ℕ → Bool
+near_two _ _ [] = false
+near_two first second (c ∷ rest) = first c && near second rest
+
+-- What is left past all characters of a class: past `X*`, in the annex's notation.
+abbrev pub past : Class → List ℕ → List ℕ
+past _ [] = []
+past is (c ∷ rest) = cond (is c) (past is rest) (c ∷ rest)
+
+abbrev pub behind : List ℕ → List ℕ
+behind [] = []
+behind (_ ∷ rest) = rest
+
+-- There is an odd number of characters of this class, before one of another class or the text's end.
+abbrev pub is_odd_run : Class → List ℕ → Bool
+is_odd_run _ [] = false
+is_odd_run is (c ∷ rest) = is c && not (is_odd_run is rest)
+
+-- ---- Rules: whether each applies, and then whether it cuts
+
+abbrev pub ÷ : Bool
+÷ = true
+
+abbrev pub joins : Bool
+joins = false
+
+abbrev pub decide : List (Bool × Bool) → (otherwise : Bool) → Bool
+decide [] otherwise = otherwise
+decide ((applies, cuts) ∷ rules) otherwise = cond applies cuts (decide rules otherwise)
+
+-- ---- Grapheme clusters. Extended ones follow all rules, and legacy ones all but GB9a, GB9b and GB9c.
+
+abbrev pub gcb : List ℕ → Class
+gcb values c = one_of values (Grapheme_Cluster_Break c)
+
+abbrev pub incb : ℕ → Class
+incb value c = eqb (Indic_Conjunct_Break c) value
+
+abbrev pub grapheme_break : (is_extended : Bool) → (before after : List ℕ) → Bool
+grapheme_break is_extended before after = decide [
+    -- GB1, GB2: sot ÷ Any, Any ÷ eot
+    (is_empty before || is_empty after, ÷),
+    -- GB3: CR × LF
+    (near (gcb [ CR ]) before && near (gcb [ LF ]) after, joins),
+    -- GB4, GB5: (Control | CR | LF) ÷, ÷ (Control | CR | LF)
+    (near (gcb [ Control, CR, LF ]) before || near (gcb [ Control, CR, LF ]) after, ÷),
+    -- GB6: L × (L | V | LV | LVT)
+    (near (gcb [ L ]) before && near (gcb [ L, V, LV, LVT ]) after, joins),
+    -- GB7: (LV | V) × (V | T)
+    (near (gcb [ LV, V ]) before && near (gcb [ V, T ]) after, joins),
+    -- GB8: (LVT | T) × T
+    (near (gcb [ LVT, T ]) before && near (gcb [ T ]) after, joins),
+    -- GB9: × (Extend | ZWJ)
+    (near (gcb [ Extend, ZWJ ]) after, joins),
+    -- GB9a: × SpacingMark
+    (is_extended && near (gcb [ SpacingMark ]) after, joins),
+    -- GB9b: Prepend ×
+    (is_extended && near (gcb [ Prepend ]) before, joins),
+    -- GB9c: InCB=Linker InCB=Extend* × InCB=Consonant
+    (is_extended && near (incb InCB_Linker) (past (incb InCB_Extend) before) && near (incb InCB_Consonant) after, joins),
+    -- GB11: ExtPict Extend* ZWJ × ExtPict
+    (near (gcb [ ZWJ ]) before && near is_pictographic (past (gcb [ Extend ]) (behind before))
+      && near is_pictographic after, joins),
+    -- GB12, GB13: sot (RI RI)* RI × RI, [^RI] (RI RI)* RI × RI
+    (is_odd_run (gcb [ Regional_Indicator ]) before && near (gcb [ Regional_Indicator ]) after, joins)
+    -- GB999: Any ÷ Any
+  ] ÷
+
+-- ---- Rules WB4 and SB5: `X (Extend | Format | ZWJ)* → X`, but not where X is a separator or the start of the text.
+-- ---- In the rules after them, such a character counts for nothing if it follows one that it can belong to.
+
+abbrev pub is_carried_by : (separator : Class) → List ℕ → Bool
+is_carried_by _ [] = false
+is_carried_by separator (c ∷ _) = not (separator c)
+
+abbrev pub without_carried : (ignored separator : Class) → (before : List ℕ) → List ℕ
+without_carried _ _ [] = []
+without_carried ignored separator (c ∷ rest) =
+    cond (ignored c && is_carried_by separator rest) (without_carried ignored separator rest)
+      (c ∷ without_carried ignored separator rest)
+
+-- After the place, the first character is taken as it is, and has what follows it.
+abbrev pub with_carried : (ignored : Class) → (after : List ℕ) → List ℕ
+with_carried _ [] = []
+with_carried ignored (c ∷ rest) = c ∷ past ignored rest
+
+-- ---- Words
+
+abbrev pub wb : List ℕ → Class
+wb values c = one_of values (Word_Break c)
+
+abbrev pub AHLetter : List ℕ
+AHLetter = [ w.ALetter, w.Hebrew_Letter ]
+
+-- MidNumLetQ is MidNumLet | Single_Quote.
+abbrev pub MidLetter_or_NumLetQ : List ℕ
+MidLetter_or_NumLetQ = [ w.MidLetter, w.MidNumLet, w.Single_Quote ]
+
+abbrev pub MidNum_or_NumLetQ : List ℕ
+MidNum_or_NumLetQ = [ w.MidNum, w.MidNumLet, w.Single_Quote ]
+
+abbrev pub is_word_ignored : Class
+is_word_ignored = wb [ w.Extend, w.Format, w.ZWJ ]
+
+abbrev pub is_newline : Class
+is_newline = wb [ w.Newline, w.CR, w.LF ]
+
+-- The rules from WB5 on, for the characters that count.
+abbrev pub word_break_between : (before after : List ℕ) → Bool
+word_break_between before after = decide [
+    -- WB5: AHLetter × AHLetter
+    (near (wb AHLetter) before && near (wb AHLetter) after, joins),
+    -- WB6: AHLetter × (MidLetter | MidNumLetQ) AHLetter
+    (near (wb AHLetter) before && near_two (wb MidLetter_or_NumLetQ) (wb AHLetter) after, joins),
+    -- WB7: AHLetter (MidLetter | MidNumLetQ) × AHLetter
+    (near_two (wb MidLetter_or_NumLetQ) (wb AHLetter) before && near (wb AHLetter) after, joins),
+    -- WB7a: Hebrew_Letter × Single_Quote
+    (near (wb [ w.Hebrew_Letter ]) before && near (wb [ w.Single_Quote ]) after, joins),
+    -- WB7b: Hebrew_Letter × Double_Quote Hebrew_Letter
+    (near (wb [ w.Hebrew_Letter ]) before && near_two (wb [ w.Double_Quote ]) (wb [ w.Hebrew_Letter ]) after, joins),
+    -- WB7c: Hebrew_Letter Double_Quote × Hebrew_Letter
+    (near_two (wb [ w.Double_Quote ]) (wb [ w.Hebrew_Letter ]) before && near (wb [ w.Hebrew_Letter ]) after, joins),
+    -- WB8: Numeric × Numeric
+    (near (wb [ w.Numeric ]) before && near (wb [ w.Numeric ]) after, joins),
+    -- WB9: AHLetter × Numeric
+    (near (wb AHLetter) before && near (wb [ w.Numeric ]) after, joins),
+    -- WB10: Numeric × AHLetter
+    (near (wb [ w.Numeric ]) before && near (wb AHLetter) after, joins),
+    -- WB11: Numeric (MidNum | MidNumLetQ) × Numeric
+    (near_two (wb MidNum_or_NumLetQ) (wb [ w.Numeric ]) before && near (wb [ w.Numeric ]) after, joins),
+    -- WB12: Numeric × (MidNum | MidNumLetQ) Numeric
+    (near (wb [ w.Numeric ]) before && near_two (wb MidNum_or_NumLetQ) (wb [ w.Numeric ]) after, joins),
+    -- WB13: Katakana × Katakana
+    (near (wb [ w.Katakana ]) before && near (wb [ w.Katakana ]) after, joins),
+    -- WB13a: (AHLetter | Numeric | Katakana | ExtendNumLet) × ExtendNumLet
+    (near (wb (AHLetter ++ [ w.Numeric, w.Katakana, w.ExtendNumLet ])) before && near (wb [ w.ExtendNumLet ]) after,
+      joins),
+    -- WB13b: ExtendNumLet × (AHLetter | Numeric | Katakana)
+    (near (wb [ w.ExtendNumLet ]) before && near (wb (AHLetter ++ [ w.Numeric, w.Katakana ])) after, joins),
+    -- WB15, WB16: sot (RI RI)* RI × RI, [^RI] (RI RI)* RI × RI
+    (is_odd_run (wb [ w.Regional_Indicator ]) before && near (wb [ w.Regional_Indicator ]) after, joins)
+    -- WB999: Any ÷ Any
+  ] ÷
+
+abbrev pub word_break : (before after : List ℕ) → Bool
+word_break before after = decide [
+    -- WB1, WB2: sot ÷ Any, Any ÷ eot
+    (is_empty before || is_empty after, ÷),
+    -- WB3: CR × LF
+    (near (wb [ w.CR ]) before && near (wb [ w.LF ]) after, joins),
+    -- WB3a, WB3b: (Newline | CR | LF) ÷, ÷ (Newline | CR | LF)
+    (near is_newline before || near is_newline after, ÷),
+    -- WB3c: ZWJ × ExtPict
+    (near (wb [ w.ZWJ ]) before && near is_pictographic after, joins),
+    -- WB3d: WSegSpace × WSegSpace
+    (near (wb [ w.WSegSpace ]) before && near (wb [ w.WSegSpace ]) after, joins),
+    -- WB4: X (Extend | Format | ZWJ)* → X
+    (near is_word_ignored after, joins)
+  ] (word_break_between (without_carried is_word_ignored is_newline before) (with_carried is_word_ignored after))
+
+-- ---- Sentences
+
+abbrev pub sb : List ℕ → Class
+sb values c = one_of values (Sentence_Break c)
+
+abbrev pub is_separator : Class
+is_separator = sb [ s.Sep, s.CR, s.LF ]
+
+abbrev pub SATerm : List ℕ
+SATerm = [ s.STerm, s.ATerm ]
+
+-- Past `Close* Sp*`, from its end.
+abbrev pub past_close : (before : List ℕ) → List ℕ
+past_close before = past (sb [ s.Close ]) (past (sb [ s.Sp ]) before)
+
+-- Past `ParaSep?`
+abbrev pub past_separator : (before : List ℕ) → List ℕ
+past_separator [] = []
+past_separator (c ∷ rest) = cond (is_separator c) rest (c ∷ rest)
+
+-- `(¬(OLetter | Upper | Lower | ParaSep | SATerm))* Lower` comes next.
+abbrev pub lower_follows : (after : List ℕ) → Bool
+lower_follows after =
+    near (sb [ s.Lower ])
+      (past (λ c. not (sb [ s.OLetter, s.Upper, s.Lower, s.Sep, s.CR, s.LF, s.STerm, s.ATerm ] c)) after)
+
+-- The rules from SB6 on. Of what is before, only the characters that count are given.
+abbrev pub sentence_break_between : (before after : List ℕ) → Bool
+sentence_break_between before after = decide [
+    -- SB6: ATerm × Numeric
+    (near (sb [ s.ATerm ]) before && near (sb [ s.Numeric ]) after, joins),
+    -- SB7: (Upper | Lower) ATerm × Upper
+    (near_two (sb [ s.ATerm ]) (sb [ s.Upper, s.Lower ]) before && near (sb [ s.Upper ]) after, joins),
+    -- SB8: ATerm Close* Sp* × (¬(OLetter | Upper | Lower | ParaSep | SATerm))* Lower
+    (near (sb [ s.ATerm ]) (past_close before) && lower_follows after, joins),
+    -- SB8a: SATerm Close* Sp* × (SContinue | SATerm)
+    (near (sb SATerm) (past_close before) && near (sb (s.SContinue ∷ SATerm)) after, joins),
+    -- SB9: SATerm Close* × (Close | Sp | ParaSep)
+    (near (sb SATerm) (past (sb [ s.Close ]) before) && near (sb [ s.Close, s.Sp, s.Sep, s.CR, s.LF ]) after, joins),
+    -- SB10: SATerm Close* Sp* × (Sp | ParaSep)
+    (near (sb SATerm) (past_close before) && near (sb [ s.Sp, s.Sep, s.CR, s.LF ]) after, joins),
+    -- SB11: SATerm Close* Sp* ParaSep? ÷
+    (near (sb SATerm) (past_close (past_separator before)), ÷)
+    -- SB998: Any × Any
+  ] joins
+
+abbrev pub sentence_break : (before after : List ℕ) → Bool
+sentence_break before after = decide [
+    -- SB1, SB2: sot ÷ Any, Any ÷ eot
+    (is_empty before || is_empty after, ÷),
+    -- SB3: CR × LF
+    (near (sb [ s.CR ]) before && near (sb [ s.LF ]) after, joins),
+    -- SB4: ParaSep ÷
+    (near is_separator before, ÷),
+    -- SB5: X (Extend | Format)* → X
+    (near (sb [ s.Extend, s.Format ]) after, joins)
+  ] (sentence_break_between (without_carried (sb [ s.Extend, s.Format ]) is_separator before) after)
+
+-- ---- The pieces of a text
+
+abbrev pub onto_first : ℕ → List (List ℕ) → List (List ℕ)
+onto_first c [] = [ [ c ] ]
+onto_first c (piece ∷ pieces) = (c ∷ piece) ∷ pieces
+
+-- The characters after a place, cut wherever `breaks` says so.
+abbrev pub pieces : (breaks : (before after : List ℕ) → Bool) → (before after : List ℕ) → List (List ℕ)
+pieces _ _ [] = []
+pieces breaks before (c ∷ rest) =
+    cond (breaks (c ∷ before) rest) ([ c ] ∷ pieces breaks (c ∷ before) rest)
+      (onto_first c (pieces breaks (c ∷ before) rest))
+
+-- The same for a text as a list of bytes.
+abbrev pub cut_up : (breaks : (before after : List ℕ) → Bool) → (text : List ℕ) → List (List ℕ)
+cut_up breaks text = map encode_all (pieces breaks [] (characters_of text))
+
+unfoldable pub graphemes : (is_extended : Bool) → (text : List ℕ) → List (List ℕ)
+graphemes is_extended = cut_up (grapheme_break is_extended)
+
+unfoldable pub word_bounds : (text : List ℕ) → List (List ℕ)
+word_bounds = cut_up word_break
+
+unfoldable pub sentence_bounds : (text : List ℕ) → List (List ℕ)
+sentence_bounds = cut_up sentence_break
+
+-- The pieces, one after another.
+abbrev pub joined : List (List ℕ) → List ℕ
+joined [] = []
+joined (piece ∷ rest) = piece ++ joined rest
+
+-- Each piece with the number of bytes before it.
+abbrev pub numbered : (start : ℕ) → List (List ℕ) → List (ℕ × List ℕ)
+numbered _ [] = []
+numbered start (piece ∷ rest) = (start, piece) ∷ numbered (start + length piece) rest
+
+abbrev pub any : Class → List ℕ → Bool
+any _ [] = false
+any is (c ∷ rest) = is c || any is rest
+
+-- The piece has a letter or a number. Only such pieces between word boundaries are words, and so for sentences.
+unfoldable pub has_alphanumeric : (piece : List ℕ) → Bool
+has_alphanumeric piece = any is_alphanumeric (characters_of piece)
+
+abbrev pub only_with : (piece : List ℕ → Bool) → List (ℕ × List ℕ) → List (ℕ × List ℕ)
+only_with _ [] = []
+only_with keeps (item ∷ rest) = cond (keeps item.1) (item ∷ only_with keeps rest) (only_with keeps rest)
+
+-- The pieces without their numbers.
+abbrev pub texts : List (ℕ × List ℕ) → List (List ℕ)
+texts [] = []
+texts (item ∷ rest) = item.1 ∷ texts rest
+
+-- The words of a text: the pieces between its word boundaries that have a letter or a number, each with its place.
+abbrev pub word_indices : (text : List ℕ) → List (ℕ × List ℕ)
+word_indices text = only_with has_alphanumeric (numbered 0 (word_bounds text))
+
+-- And its sentences.
+abbrev pub sentences : (text : List ℕ) → List (ℕ × List ℕ)
+sentences text = only_with has_alphanumeric (numbered 0 (sentence_bounds text))

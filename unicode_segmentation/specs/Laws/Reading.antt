@@ -1,0 +1,64 @@
+-- Copyright 2026 The unicode-segmentation-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Taking characters off a text, one at a time.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Characters use characters_back
+from Rattle.core.specs.Lemmas.Text.Str use between, test_in
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_length, took_first, took_last
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsFirst, IsLast, IsScalar, IsUtf8, Takes, encode, encode_all
+from Rattle.core.specs.Text.Str use IsBoundary
+from Rattle.unicode_segmentation.specs.Laws.Cutting use encode-append
+from Rattle.unicode_segmentation.specs.Laws.Placing use scalars-append
+from native.List use length, length-append
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub record Took (text : List ℕ) (c : ℕ) (rest : List ℕ) (whole : List ℕ → List ℕ) : Type 0 where
+  pub scalar : IsScalar c
+  pub characters : characters_of text ≡ whole (characters_of rest)
+  pub good : IsUtf8 rest
+  pub less : length rest < length text
+
+pub first_took : (text : List ℕ) (c : ℕ) (rest : List ℕ) → IsUtf8 text → IsFirst text c rest →
+    Took text c rest λ others. c ∷ others
+first_took text c rest (cs, are, same) first =
+    let (later, are_later, rest_is, cs_is) = took_first cs c rest are (first.0, sym same ∙ first.1) in
+    record {
+      scalar = first.0;
+      characters =
+        ap characters_of same ∙ characters_back cs are ∙ cs_is
+        ∙ ap (λ it. c ∷ it) (sym (ap characters_of rest_is ∙ characters_back later are_later));
+      good = (later, are_later, rest_is);
+      less = grind only (first.1, length-append (encode c) rest, (encode_length c).0);
+    }
+
+pub last_took : (text : List ℕ) (c : ℕ) (rest : List ℕ) → IsUtf8 text → IsLast text c rest →
+    Took text c rest λ others. others ++ [ c ]
+last_took text c rest (cs, are, same) last =
+    let (sooner, are_sooner, rest_is, cs_is) = took_last cs c rest are (last.0, sym same ∙ last.1) in
+    record {
+      scalar = last.0;
+      characters =
+        ap characters_of same ∙ characters_back cs are ∙ cs_is
+        ∙ ap (λ it. it ++ [ c ]) (sym (ap characters_of rest_is ∙ characters_back sooner are_sooner));
+      good = (sooner, are_sooner, rest_is);
+      less = grind only (last.1, length-append rest (encode c), (encode_length c).0);
+    }
+
+pub its_scalars : (text : List ℕ) → IsUtf8 text → AreScalars (characters_of text)
+its_scalars text (cs, are, same) = subst AreScalars (sym (ap characters_of same ∙ characters_back cs are)) are
+
+pub characters-append : (xs ys : List ℕ) → IsUtf8 xs → IsUtf8 ys →
+    characters_of (xs ++ ys) ≡ characters_of xs ++ characters_of ys
+characters-append xs ys (cs, are, same) (ds, also, as_well) =
+    (λ i. characters_of (same i ++ as_well i)) ∙ ap characters_of (sym (encode-append cs ds))
+    ∙ characters_back (cs ++ ds) (scalars-append cs ds are also)
+    ∙ sym (λ i. (ap characters_of same ∙ characters_back cs are) i ++ (ap characters_of as_well ∙ characters_back ds also) i)
+
+-- A text can be cut where one of two texts ends.
+pub is_between : (xs ys : List ℕ) → IsUtf8 ys → IsBoundary (xs ++ ys) (length xs)
+is_between xs ys good = between xs ys (test_in good)

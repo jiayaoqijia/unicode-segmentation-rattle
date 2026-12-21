@@ -1,0 +1,41 @@
+-- Copyright 2026 The unicode-segmentation-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Checks over all numbers below a bound, which the proof checker can run, and what they say.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use refl, subst, sym, ◌≡◌
+
+abbrev pub same : Bool → Bool → Bool
+same a b = cond a b (not b)
+
+pub same_means : (a b : Bool) → same a b ≡ true → a ≡ b
+same_means true _ is = sym is
+same_means false false _ = refl
+same_means false true is = is
+
+abbrev pub all_below : ℕ → (ℕ → Bool) → Bool
+all_below zero _ = true
+all_below (suc n) holds = all_below n holds && holds n
+
+pub at_each : (n : ℕ) (holds : ℕ → Bool) → all_below n holds ≡ true → (i : ℕ) → i < n → holds i ≡ true
+at_each zero _ _ i less = absurd (omega only less)
+at_each (suc n) holds all i less = go (at_each n holds (grind_qf only all) i) omega
+  where
+    go : (i < n → holds i ≡ true) → (i < n) ⊎ (n ≡ i) → holds i ≡ true
+    go under (inl is_under) = under is_under
+    go _ (inr here) = subst (λ j. holds j ≡ true) here (grind_qf only all)
+
+abbrev pub for_both : (Bool → Bool) → Bool
+for_both holds = holds false && holds true
+
+pub at_both : (holds : Bool → Bool) → for_both holds ≡ true → (b : Bool) → holds b ≡ true
+at_both holds all false = grind_qf only all
+at_both holds all true = grind_qf only all
+
+-- A bit of a number: the lowest is 0, which is `has n 1`.
+abbrev pub has : ℕ → (weight : ℕ) → Bool
+has n weight = eqb (n / weight % 2) 1

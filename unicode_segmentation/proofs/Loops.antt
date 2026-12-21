@@ -1,0 +1,290 @@
+-- Copyright 2026 The unicode-segmentation-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The loops that read on, and the one that looks back for a character after which the state is known.
+from RattleGenerated.Prelude use ThisTarget
+mod Loops ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Utf8 use utf8_append, utf8_empty, utf8_encode
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Str use IsBoundary
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsFirst, IsLast, IsUtf8, Takes, encode
+from Rattle.unicode_segmentation.crate.needs use
+    rules-enter_all-on-preserved-goal, rules-enter_all-returns-clause-knows-goal,
+    rules-lower_follows-returns-then-kind-eq13-goal, rules-lower_follows-skip-preserved-goal,
+    rules-state_after-back-init-goal, rules-state_after-back-preserved-goal, rules-state_after-enter_all-requires-goal,
+    rules-state_after-index-rest-requires-goal, rules-state_after-returns-clause-knows-goal,
+    rules-word_goes_on-returns-then-kind-gt7-goal, rules-word_goes_on-skip-preserved-goal
+from Rattle.unicode_segmentation.specs use
+    AHLetter, Sentence_Break, Word_Break, is_word_ignored, lower_follows, near, one_of, past, wb
+from Rattle.unicode_segmentation.specs.Cutting use IsRow, Knows, judgement, pushed
+from Rattle.unicode_segmentation.specs.Laws.Bits use same, same_means
+from Rattle.unicode_segmentation.specs.Laws.Cutting use pushed-append
+from Rattle.unicode_segmentation.specs.Laws.Placing use drop_there
+from Rattle.unicode_segmentation.specs.Laws.Reading use
+    characters-append, first_took, is_between, its_scalars, last_took
+from Rattle.unicode_segmentation.specs.Laws.Taking use pushed_scalars
+from native.Bool use eqb, leb
+from native.List use drop, get_or, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+use Rattle.unicode_segmentation.crate.proofs.Rules as rules
+use Rattle.unicode_segmentation.specs.Data.Sentences as sv
+use Rattle.unicode_segmentation.specs.Data.Words as wv
+use Rattle.unicode_segmentation.specs.Machines.Sentences as s
+use Rattle.unicode_segmentation.specs.Machines.Sentences.Data as sd
+use Rattle.unicode_segmentation.specs.Machines.Words as w
+use Rattle.unicode_segmentation.specs.Machines.Words.Data as wd
+
+-- The next character that counts is `c`.
+next_counts : (kind c : ℕ) (later more : List ℕ) → w.IsKind kind c → (kind < 5) ⊎ (7 < kind) →
+    past is_word_ignored later ≡ past is_word_ignored (c ∷ more) →
+    (w.then_one_of AHLetter later ≡ (leb 10 kind && leb kind 12)) × (w.then_one_of [ wv.Hebrew_Letter ] later ≡ eqb kind 10)
+      × (w.then_one_of [ wv.Numeric ] later ≡ eqb kind 18)
+next_counts kind c later more is out same_past =
+    let meant = w.meant kind is.small in
+    let v = get_or wd.word_of kind 0 in
+    let ignored : one_of [ wv.Extend, wv.Format, wv.ZWJ ] v ≡ false =
+      sym (same_means (leb 5 kind && leb kind 7) (one_of [ wv.Extend, wv.Format, wv.ZWJ ] v) (grind_qf only meant))
+      ∙ (elim out [ inl low ↦ grind only low | inr high ↦ grind only high ]) in
+    let counts : is_word_ignored c ≡ false = ap (one_of [ wv.Extend, wv.Format, wv.ZWJ ]) is.word ∙ ignored in
+    let at : past is_word_ignored later ≡ c ∷ more =
+      same_past ∙ ap (λ it. cond it (past is_word_ignored more) (c ∷ more)) counts in
+    (ap (λ it. near_letter it) at ∙ ap (one_of AHLetter) is.word
+      ∙ sym (same_means (leb 10 kind && leb kind 12) (one_of AHLetter v) (grind_qf only meant)),
+    ap (λ it. near_hebrew it) at ∙ ap (one_of [ wv.Hebrew_Letter ]) is.word
+      ∙ sym (same_means (eqb kind 10) (one_of [ wv.Hebrew_Letter ] v) (grind_qf only meant)),
+    ap (λ it. near_number it) at ∙ ap (one_of [ wv.Numeric ]) is.word
+      ∙ sym (same_means (eqb kind 18) (one_of [ wv.Numeric ] v) (grind_qf only meant)))
+  where
+    near_letter : List ℕ → Bool
+    near_letter = near (wb AHLetter)
+    near_hebrew : List ℕ → Bool
+    near_hebrew = near (wb [ wv.Hebrew_Letter ])
+    near_number : List ℕ → Bool
+    near_number = near (wb [ wv.Numeric ])
+
+pub rules-word_goes_on-returns-then-kind-gt7 {𝓁} : rules-word_goes_on-returns-then-kind-gt7-goal {𝓁}
+rules-word_goes_on-returns-then-kind-gt7 known =
+    let old = known.skip.rest in
+    let new = known.borrow-next.new in
+    let c = known.in-Some.field-0 in
+    let kind = known.kind.result in
+    let first : IsFirst old c new = subst (λ it. Takes IsFirst old it new) known.in-Some.is known.next.ensures.value.lower in
+    let took = first_took old c new known.skip.invariant.0 first in
+    let out : (kind < 5) ⊎ (7 < kind) =
+      elim known.after-if-kind-lt5-in-Some.branch [
+        inl way ↦ inl way.if-kind-lt5.is
+      | inr way ↦ inr way.if-kind-gt7.is
+      ] in
+    let is_kind : w.IsKind kind c = subst (λ it. w.IsKind it c) (sym known.kind.is) known.row.ensures.value.0 in
+    let next =
+      next_counts kind c (characters_of known.args.later.now) (characters_of new) is_kind out
+        (known.skip.invariant.1 ∙ ap (past is_word_ignored) took.characters) in
+    elim known.match-verdict.branch [
+      inl way ↦
+        let is : way.after-if-kind-ge10.value ≡ (leb 10 kind && leb kind 12) =
+          elim way.after-if-kind-ge10.branch [
+            inl both ↦ both.value-is ∙ grind only (both.if-kind-ge10.is, both.if-kind-le12.is)
+          | inr less ↦
+              less.value-is
+              ∙ elim less.not-then-kind-ge10.branch [
+                inl low ↦ grind only low.if-kind-ge10.is
+              | inr high ↦ grind only high.if-kind-le12.is
+              ]
+          ] in
+        grind_qf only (way.in_2.is, way.value-is, is, next.0)
+    | inr (inl way) ↦ grind_qf only (way.in_3.is, way.value-is, next.1)
+    | inr (inr (inl way)) ↦ grind_qf only (way.in_4.is, way.value-is, next.2)
+    | inr (inr (inr way)) ↦ grind (way.value-is, known.requires)
+    ]
+
+pub rules-lower_follows-returns-then-kind-eq13 {𝓁} : rules-lower_follows-returns-then-kind-eq13-goal {𝓁}
+rules-lower_follows-returns-then-kind-eq13 known =
+    let old = known.skip.rest in
+    let new = known.borrow-next.new in
+    let c = known.in-Some.field-0 in
+    let kind = known.kind.result in
+    let first : IsFirst old c new = subst (λ it. Takes IsFirst old it new) known.in-Some.is known.next.ensures.value.lower in
+    let took = first_took old c new known.skip.invariant.0 first in
+    let is_kind : s.IsKind kind c = subst (λ it. s.IsKind it c) (sym known.kind.is) known.row.ensures.value.0 in
+    let meant = s.meant kind is_kind.small in
+    let v = get_or sd.sentence_of kind 0 in
+    let stops : (leb 1 kind && leb kind 3 || leb 7 kind && leb kind 9 || eqb kind 11 || eqb kind 13) ≡ true =
+      elim known.after-if-kind-ge1-in-Some.branch [
+        inl a ↦ elim a.after-if-kind-ge1-in-Some-2.branch [
+          inl b ↦ elim b.after-if-kind-ge1-in-Some-3.branch [
+            inl d ↦ grind only (d.if-kind-ge1.is, d.if-kind-le3.is)
+          | inr d ↦ grind only (d.if-kind-ge7.is, d.if-kind-le9.is)
+          ]
+        | inr b ↦ grind only b.if-kind-eq11.is
+        ]
+      | inr a ↦ grind only a.if-kind-eq13.is
+      ] in
+    let stops_there : one_of [ sv.OLetter, sv.Upper, sv.Lower, sv.Sep, sv.CR, sv.LF, sv.STerm, sv.ATerm ] v ≡ true =
+      sym (same_means _ _ (grind_qf only meant)) ∙ stops in
+    let lower : eqb kind 7 ≡ one_of [ sv.Lower ] v = same_means _ _ (grind_qf only meant) in
+    lower
+    ∙ sym (known.skip.invariant.1 ∙ ap lower_follows took.characters ∙ s.lower_next c (characters_of new)
+        ∙ ap (λ it. s.lower_from it (lower_follows (characters_of new))) is_kind.sentence
+        ∙ ap (λ it. cond it (one_of [ sv.Lower ] v) (lower_follows (characters_of new))) stops_there)
+
+pub rules-word_goes_on-skip-preserved {𝓁} : rules-word_goes_on-skip-preserved-goal {𝓁}
+rules-word_goes_on-skip-preserved known =
+    let old = known.skip.rest in
+    let new = known.borrow-next.new in
+    let c = known.in-Some.field-0 in
+    let kind = known.kind.result in
+    let first : IsFirst old c new = subst (λ it. Takes IsFirst old it new) known.in-Some.is known.next.ensures.value.lower in
+    let took = first_took old c new known.skip.invariant.0 first in
+    let is_kind : w.IsKind kind c = subst (λ it. w.IsKind it c) (sym known.kind.is) known.row.ensures.value.0 in
+    let v = get_or wd.word_of kind 0 in
+    let ignored : one_of [ wv.Extend, wv.Format, wv.ZWJ ] v ≡ true =
+      sym (same_means (leb 5 kind && leb kind 7) (one_of [ wv.Extend, wv.Format, wv.ZWJ ] v)
+          (grind_qf only (w.meant kind is_kind.small)))
+      ∙ grind only (known.if-kind-lt5.is, known.if-kind-gt7.is) in
+    (took.good,
+    known.skip.invariant.1 ∙ ap (past is_word_ignored) took.characters
+    ∙ ap (λ it. cond it (past is_word_ignored (characters_of new)) (c ∷ characters_of new))
+        (ap (one_of [ wv.Extend, wv.Format, wv.ZWJ ]) is_kind.word ∙ ignored))
+
+pub rules-lower_follows-skip-preserved {𝓁} : rules-lower_follows-skip-preserved-goal {𝓁}
+rules-lower_follows-skip-preserved known =
+    let old = known.skip.rest in
+    let new = known.borrow-next.new in
+    let c = known.in-Some.field-0 in
+    let kind = known.kind.result in
+    let first : IsFirst old c new = subst (λ it. Takes IsFirst old it new) known.in-Some.is known.next.ensures.value.lower in
+    let took = first_took old c new known.skip.invariant.0 first in
+    let is_kind : s.IsKind kind c = subst (λ it. s.IsKind it c) (sym known.kind.is) known.row.ensures.value.0 in
+    let v = get_or sd.sentence_of kind 0 in
+    let low : (kind < 1) ⊎ (3 < kind) =
+      elim known.not-then-kind-ge1.branch [ inl it ↦ inl it.if-kind-ge1.is | inr it ↦ inr it.if-kind-le3.is ] in
+    let middle : (kind < 7) ⊎ (9 < kind) =
+      elim known.not-then-kind-ge7.branch [ inl it ↦ inl it.if-kind-ge7.is | inr it ↦ inr it.if-kind-le9.is ] in
+    let goes_on : (leb 1 kind && leb kind 3 || leb 7 kind && leb kind 9 || eqb kind 11 || eqb kind 13) ≡ false =
+      grind only (low, middle, known.if-kind-eq11.is, known.if-kind-eq13.is) in
+    let goes_on_there : one_of [ sv.OLetter, sv.Upper, sv.Lower, sv.Sep, sv.CR, sv.LF, sv.STerm, sv.ATerm ] v ≡ false =
+      sym (same_means _ _ (grind_qf only (s.meant kind is_kind.small))) ∙ goes_on in
+    (took.good,
+    known.skip.invariant.1 ∙ ap lower_follows took.characters ∙ s.lower_next c (characters_of new)
+    ∙ ap (λ it. s.lower_from it (lower_follows (characters_of new))) is_kind.sentence
+    ∙ ap (λ it. cond it (one_of [ sv.Lower ] v) (lower_follows (characters_of new))) goes_on_there)
+
+pub rules-enter_all-on-preserved {𝓁} : rules-enter_all-on-preserved-goal {𝓁}
+rules-enter_all-on-preserved g known =
+    let r = g.RULES in
+    let old = known.on.rest in
+    let new = known.borrow-next.new in
+    let c = known.in-Some.field-0 in
+    let first : IsFirst old c new = subst (λ it. Takes IsFirst old it new) known.in-Some.is known.next.ensures.value.lower in
+    let took = first_took old c new known.on.invariant.0 first in
+    (took.good, omega only known.state.is,
+    λ before knows.
+      let (passed, now_knows, same) = known.on.invariant.2 before knows in
+      (c ∷ passed,
+      subst (λ it. Knows r it (c ∷ passed)) (sym known.state.is)
+        (known.step.ensures.value passed c known.row.ensures.value now_knows).0,
+      same ∙ ap (λ it. pushed it passed) took.characters))
+
+pub rules-enter_all-returns-clause-knows {𝓁} : rules-enter_all-returns-clause-knows-goal {𝓁}
+rules-enter_all-returns-clause-knows g known before knows =
+    let old = known.on.rest in
+    let (passed, now_knows, same) = known.on.invariant.2 before knows in
+    let took : Takes IsFirst old none known.borrow-next.new =
+      subst (λ it. Takes IsFirst old it known.borrow-next.new) known.in-None.is known.next.ensures.value.lower in
+    subst (Knows g.RULES known.on.state) (sym (same ∙ ap (λ it. pushed (characters_of it) passed) took.2)) now_knows
+
+-- A text whose last character is `c`, and which has more behind it.
+last_in_front : (text front rest new : List ℕ) (c : ℕ) → IsUtf8 front → IsUtf8 rest → text ≡ front ++ rest →
+    IsLast front c new →
+    (text ≡ new ++ (encode c ++ rest)) × IsUtf8 new × IsUtf8 (encode c ++ rest) × IsBoundary text (length new)
+last_in_front text front rest new c good also same last =
+    let whole = same ∙ ap (λ it. it ++ rest) last.1 ∙ append_assoc new (encode c) rest in
+    let later = utf8_append (utf8_encode c last.0) also in
+    (whole, (last_took front c new good last).good, later,
+    subst (λ it. IsBoundary it (length new)) (sym whole) (is_between new (encode c ++ rest) later))
+
+pub rules-state_after-index-rest-requires {𝓁} : rules-state_after-index-rest-requires-goal {𝓁}
+rules-state_after-index-rest-requires g known =
+    let front = known.back.front in
+    let new = known.borrow-next_back.new in
+    let last : IsLast front known.in-Some.field-0 new =
+      subst (λ it. Takes IsLast front it new) known.in-Some.is known.next_back.ensures.value.lower in
+    let it =
+      last_in_front known.args.text.now front known.back.rest.now new known.in-Some.field-0 known.back.invariant.1
+        known.back.invariant.2 known.back.invariant.3 last in
+    subst (IsBoundary known.args.text.now) (known_len known.len.ensures.value known.as_str.ensures.value) it.3
+  where
+    known_len : {n : ℕ} {a b : List ℕ} → n ≡ length a → a ≡ b → length b ≡ n
+    known_len is same = ap length (sym same) ∙ sym is
+
+pub rules-state_after-back-init {𝓁} : rules-state_after-back-init-goal {𝓁}
+rules-state_after-back-init g known =
+    let same = known.chars-front.ensures.same in
+    let same_text = sym same in
+    let good = known.chars-front.ensures.is_utf8 in
+    (refl, subst IsUtf8 (sym same) good, utf8_empty, same_text ∙ sym (append-nil known.chars-front.result))
+
+pub rules-state_after-back-preserved {𝓁} : rules-state_after-back-preserved-goal {𝓁}
+rules-state_after-back-preserved g known =
+    let front = known.back.front in
+    let new = known.borrow-next_back.new in
+    let c = known.in-Some.field-0 in
+    let last : IsLast front c new =
+      subst (λ it. Takes IsLast front it new) known.in-Some.is known.next_back.ensures.value.lower in
+    let it =
+      last_in_front known.args.text.now front known.back.rest.now new c known.back.invariant.1
+        known.back.invariant.2 known.back.invariant.3 last in
+    let rest_is : known.index-rest.result.now ≡ encode c ++ known.back.rest.now =
+      known.index-rest.ensures.value
+      ∙ (λ i. drop ((known.len.ensures.value ∙ ap length known.as_str.ensures.value) i) (it.0 i))
+      ∙ drop_there new (encode c ++ known.back.rest.now) in
+    (refl, it.1, subst IsUtf8 (sym rest_is) it.2, it.0 ∙ ap (λ later. new ++ later) (sym rest_is))
+
+pub rules-state_after-enter_all-requires {𝓁} : rules-state_after-enter_all-requires-goal {𝓁}
+rules-state_after-enter_all-requires g known =
+    elim known.after-back.branch [
+      inl way ↦
+        subst (λ it. it < 32) (sym way.state-is)
+          (way.settled.ensures.value way.in-Some-settled.field-0 way.in-Some.field-0 [] way.in-Some-settled.is
+            way.row.ensures.value tt).0
+    | inr way ↦ omega only way.state-is
+    ]
+
+pub rules-state_after-returns-clause-knows {𝓁} : rules-state_after-returns-clause-knows-goal {𝓁}
+rules-state_after-returns-clause-knows g known =
+    let r = g.RULES in
+    let front = known.back.front in
+    let state = known.after-back.state in
+    let good = known.back.invariant.1 in
+    let whole : characters_of known.args.text.now ≡ characters_of front ++ characters_of known.back.rest.now =
+      ap characters_of known.back.invariant.3 ∙ characters-append front known.back.rest.now good known.back.invariant.2 in
+    let knows : Knows r state (pushed (characters_of front) []) =
+      elim known.after-back.branch [
+        inl way ↦
+          let c = way.in-Some.field-0 in
+          let new = known.borrow-next_back.new in
+          let last : IsLast front c new =
+            subst (λ it. Takes IsLast front it new) way.in-Some.is known.next_back.ensures.value.lower in
+          let took = last_took front c new good last in
+          let before = pushed (characters_of new) [] in
+          let same : pushed (characters_of front) [] ≡ c ∷ before =
+            ap (λ it. pushed it []) took.characters ∙ pushed-append (characters_of new) [ c ] [] in
+          subst (λ it. Knows r it (pushed (characters_of front) [])) (sym way.state-is) (subst (Knows r way.in-Some-settled.field-0) (sym same)
+            (way.settled.ensures.value way.in-Some-settled.field-0 c before way.in-Some-settled.is way.row.ensures.value
+              (pushed_scalars (characters_of new) [] (its_scalars new took.good) tt)).1)
+      | inr way ↦
+          let none_left : Takes IsLast front none known.borrow-next_back.new =
+            subst (λ it. Takes IsLast front it known.borrow-next_back.new) way.in-None.is
+              known.next_back.ensures.value.lower in
+          subst (λ it. Knows r state (pushed (characters_of it) [])) (sym none_left.2)
+            (subst (λ it. Knows r it []) (sym way.state-is) (rules.knows_start {𝓁} r))
+      ] in
+    subst (Knows r known.enter_all.result)
+      (sym (ap (λ it. pushed it []) whole ∙ pushed-append (characters_of front) (characters_of known.back.rest.now) []))
+      (known.enter_all.ensures.knows (pushed (characters_of front) []) knows)

@@ -1,0 +1,117 @@
+// Copyright 2026 The unicode-segmentation-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Grapheme clusters, words and sentences (UAX #29), with the interface of the Rust crate `unicode-segmentation`.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod cursor;
+mod graphemes;
+mod pieces;
+mod rules;
+mod sentences;
+mod tables;
+mod words;
+
+pub use cursor::{GraphemeCursor, GraphemeIncomplete};
+pub use graphemes::{GraphemeIndices, Graphemes};
+pub use sentences::{USentenceBoundIndices, USentenceBounds, UnicodeSentences};
+pub use tables::UNICODE_VERSION;
+pub use words::{UWordBoundIndices, UWordBounds, UnicodeWordIndices, UnicodeWords};
+
+ghost {
+    from Rattle.unicode_segmentation.specs use
+        numbered, sentence_bounds, sentences, texts, word_bounds, word_indices
+};
+
+/// Ways to cut a text. An iterator that a method returns stands for the list of what it is going to give.
+pub trait UnicodeSegmentation<'a> {
+    /// The text's bytes.
+    ghost reads: { Self → List ℕ };
+
+    /// The grapheme clusters: what a reader sees as one character each. Extended clusters are the usual choice.
+    fn graphemes(self, is_extended: bool) -> Graphemes<'a>
+        ensures { result ≡ specs.graphemes is_extended (reads self) };
+
+    /// The same, each with the byte at which it starts.
+    fn grapheme_indices(self, is_extended: bool) -> GraphemeIndices<'a>
+        ensures { result ≡ numbered 0 (specs.graphemes is_extended (reads self)) };
+
+    /// The words: what is between word boundaries and has a letter or a number.
+    fn unicode_words(self) -> UnicodeWords<'a>
+        ensures { result ≡ texts (word_indices (reads self)) };
+
+    /// The same, each with the byte at which it starts.
+    fn unicode_word_indices(self) -> UnicodeWordIndices<'a>
+        ensures { result ≡ word_indices (reads self) };
+
+    /// All that is between word boundaries, spaces and punctuation too.
+    fn split_word_bounds(self) -> UWordBounds<'a>
+        ensures { result ≡ word_bounds (reads self) };
+
+    /// The same, each with the byte at which it starts.
+    fn split_word_bound_indices(self) -> UWordBoundIndices<'a>
+        ensures { result ≡ numbered 0 (word_bounds (reads self)) };
+
+    /// The sentences: what is between sentence boundaries and has a letter or a number.
+    fn unicode_sentences(self) -> UnicodeSentences<'a>
+        ensures { result ≡ texts (sentences (reads self)) };
+
+    /// All that is between sentence boundaries.
+    fn split_sentence_bounds(self) -> USentenceBounds<'a>
+        ensures { result ≡ sentence_bounds (reads self) };
+
+    /// The same, each with the byte at which it starts.
+    fn split_sentence_bound_indices(self) -> USentenceBoundIndices<'a>
+        ensures { result ≡ numbered 0 (sentence_bounds (reads self)) };
+}
+
+impl<'a> UnicodeSegmentation<'a> for &'a str {
+    ghost reads = { λ text. text.now };
+
+    #[inline]
+    fn graphemes(self, is_extended: bool) -> Graphemes<'a> {
+        Graphemes::new(self, is_extended)
+    }
+
+    #[inline]
+    fn grapheme_indices(self, is_extended: bool) -> GraphemeIndices<'a> {
+        GraphemeIndices::new(self, is_extended)
+    }
+
+    #[inline]
+    fn unicode_words(self) -> UnicodeWords<'a> {
+        UnicodeWords::new(self)
+    }
+
+    #[inline]
+    fn unicode_word_indices(self) -> UnicodeWordIndices<'a> {
+        UnicodeWordIndices::new(self)
+    }
+
+    #[inline]
+    fn split_word_bounds(self) -> UWordBounds<'a> {
+        UWordBounds::new(self)
+    }
+
+    #[inline]
+    fn split_word_bound_indices(self) -> UWordBoundIndices<'a> {
+        UWordBoundIndices::new(self)
+    }
+
+    #[inline]
+    fn unicode_sentences(self) -> UnicodeSentences<'a> {
+        UnicodeSentences::new(self)
+    }
+
+    #[inline]
+    fn split_sentence_bounds(self) -> USentenceBounds<'a> {
+        USentenceBounds::new(self)
+    }
+
+    #[inline]
+    fn split_sentence_bound_indices(self) -> USentenceBoundIndices<'a> {
+        USentenceBoundIndices::new(self)
+    }
+}

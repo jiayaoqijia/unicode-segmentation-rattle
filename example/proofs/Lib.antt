@@ -1,0 +1,17 @@
+-- Copyright 2026 The unicode-segmentation-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.unicode_segmentation.specs use joined
+from native.List use take
+from std.List use List, [], append-nil, append_assoc, reverse, reverse-append, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub reverse-last : (clusters : List (List ℕ)) (last : List ℕ) → reverse (clusters ++ [ last ]) ≡ last ∷ reverse clusters
+reverse-last clusters last = reverse-append clusters [ last ]
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc, reverse-last)

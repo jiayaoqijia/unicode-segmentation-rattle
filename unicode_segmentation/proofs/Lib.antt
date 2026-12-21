@@ -1,0 +1,22 @@
+-- Copyright 2026 The unicode-segmentation-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers to the goals that the default tactic leaves.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Cursors
+pub mod Examples
+pub mod Lists
+pub mod Lookups
+pub mod Loops
+pub mod Running
+pub mod Pieces
+pub mod Rules
+pub mod Tables
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.unicode_segmentation.specs.Laws.Listing use joined-texts, only_with-append, texts-append
+from std.List use append-nil
+
+pub ruleset default_tactic = (auto, append-nil, joined-texts, only_with-append, texts-append)

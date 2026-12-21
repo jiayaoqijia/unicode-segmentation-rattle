@@ -1,0 +1,79 @@
+-- Copyright 2026 The unicode-segmentation-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each loop keeps, and why it ends.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsUtf8, encode_all
+use Rattle.unicode_segmentation.crate.given {𝓁} as asked_for
+from Rattle.unicode_segmentation.specs use has_alphanumeric, only_with, is_word_ignored, lower_follows, past
+from Rattle.unicode_segmentation.specs.Cutting use GoesBack, Knows, PassesOver, pushed
+from native.List use length
+from std.List use List, ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub rules-word_goes_on : asked_for.rules-word_goes_on-given
+rules-word_goes_on = record {
+  skip = λ now.
+    IsUtf8 now.rest
+    × (past is_word_ignored (characters_of now.later.now) ≡ past is_word_ignored (characters_of now.rest));
+  skip-measure = λ now. length now.rest;
+}
+
+abbrev pub rules-lower_follows : asked_for.rules-lower_follows-given
+rules-lower_follows = record {
+  skip = λ now.
+    IsUtf8 now.rest × (lower_follows (characters_of now.later.now) ≡ lower_follows (characters_of now.rest));
+  skip-measure = λ now. length now.rest;
+}
+
+abbrev pub rules-enter_all : (g : _) → asked_for.rules-enter_all-given g
+rules-enter_all g = record {
+  on = λ now.
+    IsUtf8 now.rest × (now.state < 32)
+    × ((before : List ℕ) → Knows g.RULES now.args.state before
+        → (passed : List ℕ) × Knows g.RULES now.state passed
+          × (pushed (characters_of now.args.text.now) before ≡ pushed (characters_of now.rest) passed));
+  on-measure = λ now. length now.rest;
+}
+
+-- The text is `front` and `rest`, and nothing is known yet of the state between them.
+abbrev pub rules-state_after : (g : _) → asked_for.rules-state_after-given g
+rules-state_after g = record {
+  back = λ now.
+    (now.state ≡ 0) × IsUtf8 now.front × IsUtf8 now.rest.now × (now.text.now ≡ now.front ++ now.rest.now);
+  back-measure = λ now. length now.front;
+}
+
+abbrev pub pieces-run : (g : _) → asked_for.pieces-run-given g
+pieces-run g = record {
+  on = λ now.
+    (now.state < 32)
+    × ((before part back : List ℕ) → AreScalars (part ++ back) → now.args.rest.now ≡ encode_all (part ++ back)
+        → now.args.after ≡ length (encode_all back) → Knows g.RULES now.args.state before
+        → PassesOver g.RULES now.args.is_extended before part back now.args.marked now.rest.now now.state now.marked);
+  on-measure = λ now. length now.rest.now;
+}
+
+abbrev pub pieces-impl-Pieces-a-RULES-take_last : (g : _) → asked_for.pieces-impl-Pieces-a-RULES-take_last-given g
+pieces-impl-Pieces-a-RULES-take_last g = record {
+  back = λ now.
+    GoesBack g.RULES now.fields_of-self.is_extended now.fields_of-self.text.now now.fields_of-self.start
+      now.fields_of-self.end now.front now.later.now now.position now.two now.marked;
+  back-measure = λ now. length now.front;
+}
+
+abbrev pub pieces-impl-Pieces-a-RULES-take_first_word : (g : _) → asked_for.pieces-impl-Pieces-a-RULES-take_first_word-given g
+pieces-impl-Pieces-a-RULES-take_first_word g = record {
+  find = λ now. only_with has_alphanumeric now.args.self.old ≡ only_with has_alphanumeric now.self.old;
+  find-measure = λ now. length now.self;
+}
+
+abbrev pub pieces-impl-Pieces-a-RULES-take_last_word : (g : _) → asked_for.pieces-impl-Pieces-a-RULES-take_last_word-given g
+pieces-impl-Pieces-a-RULES-take_last_word g = record {
+  find = λ now. only_with has_alphanumeric now.args.self.old ≡ only_with has_alphanumeric now.self.old;
+  find-measure = λ now. length now.self;
+}

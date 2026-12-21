@@ -1,0 +1,243 @@
+// Copyright 2026 The unicode-segmentation-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! A part of a text, which gives pieces from either end.
+
+ghost { from Rattle.core.specs.Text.Characters use characters_of };
+ghost { from Rattle.core.specs.Text.Str use IsRange };
+ghost { from Rattle.core.specs.Text.Utf8 use AreScalars, IsUtf8, encode_all };
+ghost { from Rattle.unicode_segmentation.specs use only_with };
+ghost { from Rattle.unicode_segmentation.specs.Cutting use Knows, Runs, left, pushed, text_of };
+ghost { from Rattle.unicode_segmentation.specs.Laws.Placing use TakesFirst, TakesLast };
+
+use std::marker::Model;
+
+use crate::rules::{between, is_marked, judge, row, state_after, step};
+
+/// The pieces of `text` from byte `start` to byte `end`. In a contract, they are what is left, each with its place.
+#[derive(Clone, Drop)]
+pub(crate) struct Pieces<'a, const RULES: u8> {
+    text: &'a str,
+    start: usize,
+    end: usize,
+    /// What the rules can still ask of the text before `start`.
+    state: u8,
+    is_extended: bool,
+    ghost good: { IsUtf8 text.now },
+    ghost range: { IsRange text.now start end },
+    ghost small: { state < 32 },
+    ghost knows: { Knows RULES state (pushed (characters_of (take start text.now)) []) },
+}
+
+impl<'a, const RULES: u8> Model for Pieces<'a, RULES> {
+    ghost Value = { List (ℕ × List ℕ) };
+    ghost given: { ℕ } = { RULES };
+    ghost Pieces = { λ text start end _ is_extended rules. left rules is_extended text.now start end };
+}
+
+/// A piece, with its place in the text. `has_alphanumeric` is right for words and sentences only.
+#[derive(Clone, Copy)]
+pub(crate) struct Piece<'a> {
+    pub(crate) start: usize,
+    pub(crate) text: &'a str,
+    pub(crate) has_alphanumeric: bool,
+}
+
+/// Where running on from a place ended.
+#[derive(Clone, Copy)]
+struct Run<'a> {
+    rest: &'a str,
+    state: u8,
+    marked: bool,
+}
+
+/// Runs on over `rest` to the next break, but not into its last `after` bytes.
+#[inline(always)]
+fn run<'a, const RULES: u8>(rest: &'a str, after: usize, state: u8, marked: bool, is_extended: bool) -> Run<'a>
+    requires { state < 32 }
+    ensures small { result.state < 32 }
+    ensures runs {
+        (before part back : List ℕ) → AreScalars (part ++ back)
+        → rest.now ≡ encode_all (part ++ back) → after ≡ length (encode_all back)
+        → Knows RULES state before
+        → Runs RULES is_extended before part back marked result.rest.now result.state result.marked
+    }
+{
+    let mut rest = rest;
+    let mut state = state;
+    let mut marked = marked;
+    'on: while rest.len() > after {
+        let mut chars = rest.chars();
+        let Some(c) = chars.next() else { return Run { rest, state, marked } };
+        let later = chars.as_str();
+        let row = row::<RULES>(c);
+        let step = step::<RULES>(state, row);
+        if judge::<RULES>(step / 32, later, is_extended) {
+            return Run { rest, state, marked };
+        }
+        state = step % 32;
+        marked = marked || is_marked::<RULES>(row);
+        rest = later;
+    }
+    Run { rest, state, marked }
+}
+
+impl<'a, const RULES: u8> Pieces<'a, RULES> {
+    /// All pieces of a text.
+    #[inline]
+    pub(crate) fn new(text: &'a str, is_extended: bool) -> Self
+        ensures { result ≡ left RULES is_extended text.now 0 (length text.now) }
+    {
+        // The proof takes from this that the text is UTF-8. It does nothing.
+        let _chars = text.chars();
+        Pieces { text, start: 0, end: text.len(), state: 0, is_extended }
+    }
+
+    /// The pieces from byte `start` to byte `end`, where the rules see the text around them too.
+    #[inline]
+    pub(crate) fn part(text: &'a str, start: usize, end: usize, is_extended: bool) -> Self
+        requires rules { RULES < 2 }
+        requires range { IsRange text.now start end }
+        ensures { result ≡ left RULES is_extended text.now start end }
+    {
+        let _chars = text.chars();
+        Pieces { text, start, end, state: state_after::<RULES>(&text[..start]), is_extended }
+    }
+
+    /// The text that is left.
+    #[inline]
+    pub(crate) fn as_str(&self) -> &'a str
+        ensures { result.now ≡ text_of self.now }
+    {
+        &self.text[self.start..self.end]
+    }
+
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool
+        ensures { result ≡ true → self.now ≡ [] }
+    {
+        self.start == self.end
+    }
+
+    #[inline]
+    pub(crate) fn take_first(&mut self) -> Option<Piece<'a>>
+        ensures none { result ≡ None → (self.old ≡ []) × (self.new ≡ []) }
+        ensures some {
+            (piece : _) → result ≡ Some piece
+            → (self.old ≡ (piece.start, piece.text.now) ∷ self.new)
+              × (0 < RULES → piece.has_alphanumeric ≡ specs.has_alphanumeric piece.text.now)
+        }
+    {
+        if self.start == self.end {
+            return None;
+        }
+        let text = self.text;
+        let start = self.start;
+        let end = self.end;
+        let is_extended = self.is_extended;
+        let mut chars = text[start..].chars();
+        let Some(c) = chars.next() else { return None };
+        let row = row::<RULES>(c);
+        let state = step::<RULES>(self.state, row) % 32;
+        let run =
+            run::<RULES>(chars.as_str(), text.len() - end, state, is_marked::<RULES>(row), is_extended);
+        prove! {
+            TakesFirst RULES is_extended text.now start end (length text.now - length run.rest.now) run.state
+              run.marked run.rest.now
+        };
+        let position = text.len() - run.rest.len();
+        self.start = position;
+        self.state = run.state;
+        Some(Piece { start, text: &text[start..position], has_alphanumeric: run.marked })
+    }
+
+    #[inline]
+    pub(crate) fn take_last(&mut self) -> Option<Piece<'a>>
+        requires { RULES < 2 }
+        ensures none { result ≡ None → (self.old ≡ []) × (self.new ≡ []) }
+        ensures some {
+            (piece : _) → result ≡ Some piece
+            → (self.old ≡ self.new ++ [ (piece.start, piece.text.now) ])
+              × (0 < RULES → piece.has_alphanumeric ≡ specs.has_alphanumeric piece.text.now)
+        }
+    {
+        if self.start == self.end {
+            return None;
+        }
+        let text = self.text;
+        let start = self.start;
+        let end = self.end;
+        let is_extended = self.is_extended;
+        let mut front = text[start..end].chars();
+        let Some(c) = front.next_back() else { return None };
+        let mut two = row::<RULES>(c);
+        let mut marked = is_marked::<RULES>(two);
+        let mut later = &text[end..];
+        let mut position = start + front.as_str().len();
+        'back: while let Some(c) = front.next_back() {
+            let one = row::<RULES>(c);
+            let verdict = match between::<RULES>(one, two) {
+                Some(verdict) => verdict,
+                None => step::<RULES>(state_after::<RULES>(&text[..position]), two) / 32,
+            };
+            if judge::<RULES>(verdict, later, is_extended) {
+                break;
+            }
+            two = one;
+            marked = marked || is_marked::<RULES>(one);
+            later = &text[position..];
+            position = start + front.as_str().len();
+        }
+        prove! { TakesLast RULES is_extended text.now start end position marked };
+        self.end = position;
+        Some(Piece { start: position, text: &text[position..end], has_alphanumeric: marked })
+    }
+
+    /// Takes the first piece that has a letter or a number, and all before it.
+    #[inline]
+    pub(crate) fn take_first_word(&mut self) -> Option<Piece<'a>>
+        requires { 0 < RULES }
+        ensures none { result ≡ None → (only_with specs.has_alphanumeric self.old ≡ []) × (self.new ≡ []) }
+        ensures some {
+            (piece : _) → result ≡ Some piece
+            → only_with specs.has_alphanumeric self.old
+              ≡ (piece.start, piece.text.now) ∷ only_with specs.has_alphanumeric self.new
+        }
+    {
+        'find: while let Some(piece) = self.take_first() {
+            if piece.has_alphanumeric {
+                return Some(piece);
+            }
+        }
+        None
+    }
+
+    /// The same from the back.
+    #[inline]
+    pub(crate) fn take_last_word(&mut self) -> Option<Piece<'a>>
+        requires { RULES ≡ 1 }
+        ensures none { result ≡ None → (only_with specs.has_alphanumeric self.old ≡ []) × (self.new ≡ []) }
+        ensures some {
+            (piece : _) → result ≡ Some piece
+            → only_with specs.has_alphanumeric self.old
+              ≡ only_with specs.has_alphanumeric self.new ++ [ (piece.start, piece.text.now) ]
+        }
+    {
+        'find: while let Some(piece) = self.take_last() {
+            if piece.has_alphanumeric {
+                return Some(piece);
+            }
+        }
+        None
+    }
+
+    /// Bounds on how many pieces are left.
+    #[inline]
+    pub(crate) fn size_hint(&self) -> (usize, Option<usize>)
+        ensures least { result.0 ≤ length self.now }
+        ensures most { (most : ℕ) → result.1 ≡ Some most → length self.now ≤ most }
+    {
+        let bytes = self.end - self.start;
+        (if bytes == 0 { 0 } else { 1 }, Some(bytes))
+    }
+}

@@ -1,0 +1,140 @@
+-- Copyright 2026 The unicode-segmentation-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Running on over a text, one character at a time, until the first cut.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Characters use characters_back
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_length, took_first
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsFirst, encode, encode_all
+from Rattle.unicode_segmentation.specs use any
+from Rattle.unicode_segmentation.specs.Cutting use
+    IsRow, IsStep, Knows, NoCut, PassesOver, Runs, breaks, judgement, marks, pushed
+from Rattle.unicode_segmentation.specs.Laws.Cutting use any-append, encode-append, pushed-append
+from Rattle.unicode_segmentation.specs.Laws.Placing use scalars-append, scalars-back
+from native.List use length, length-append, lengths
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+nocut-append : (cuts : (before after : List ℕ) → Bool) (before passed : List ℕ) (c : ℕ) (after : List ℕ) →
+    NoCut cuts before passed (c ∷ after) → cuts (pushed passed before) (c ∷ after) ≡ false →
+    NoCut cuts before (passed ++ [ c ]) after
+nocut-append _ _ [] _ _ _ isn't = (isn't, tt)
+nocut-append cuts before (d ∷ passed) c after (first, none) isn't =
+    (ap (λ it. cuts before (d ∷ it)) (append_assoc passed [ c ] after) ∙ first,
+    nocut-append cuts (d ∷ before) passed c after none isn't)
+
+or_nothing : (a : Bool) → a ≡ (a || false)
+or_nothing true = refl
+or_nothing false = refl
+
+or_later : (a b c : Bool) → ((a || b) || c) ≡ (a || (b || (c || false)))
+or_later true _ _ = refl
+or_later false true _ = refl
+or_later false false c = or_nothing c
+
+mod _ (rules : ℕ) (is_extended : Bool) (before part after : List ℕ) (marked : Bool) where
+  pub nowhere_yet : (rest : List ℕ) (state : ℕ) → rest ≡ encode_all (part ++ after) → Knows rules state before →
+      PassesOver rules is_extended before part after marked rest state marked
+  nowhere_yet rest state rest_is knows = record {
+    passed = [];
+    others = part;
+    splits = refl;
+    rest_is = rest_is;
+    no_cut = tt;
+    knows = knows;
+    marked_is = or_nothing marked;
+  }
+
+  mod _ (rest : List ℕ) (state : ℕ) (now_marked : Bool)
+      (way : PassesOver rules is_extended before part after marked rest state now_marked)
+      (scalars : AreScalars (part ++ after)) where
+    -- At the end of the part, it is done.
+    pub at_the_end : length rest ≤ length (encode_all after) →
+        Runs rules is_extended before part after marked rest state now_marked
+    at_the_end done = record {
+      way = way;
+      stops = inl (none way.others (grind only (done, ap length way.rest_is ∙ ap length (encode-append way.others after),
+          length-append (encode_all way.others) (encode_all after))));
+    }
+      where
+        none : (others : List ℕ) → length (encode_all others) ≤ 0 → others ≡ []
+        none [] _ = refl
+        none (c ∷ others) less =
+            absurd (omega only (less, length-append (encode c) (encode_all others), (encode_length c).0))
+
+    -- The next character that the code reads is the next of the part.
+    record Next (c : ℕ) (new : List ℕ) : Type 0 where
+      others : List ℕ
+      others_is : way.others ≡ c ∷ others
+      new_is : new ≡ encode_all (others ++ after)
+      now_scalars : AreScalars (others ++ after)
+
+    next : length (encode_all after) < length rest → (c : ℕ) (new : List ℕ) → IsFirst rest c new → Next c new
+    next some c new first = go way.others refl
+      where
+        still : AreScalars (way.others ++ after)
+        still = scalars-back way.passed (way.others ++ after)
+            (subst AreScalars (ap (λ it. it ++ after) way.splits ∙ append_assoc way.passed way.others after) scalars)
+        go : (others : List ℕ) → way.others ≡ others → Next c new
+        go [] same =
+            absurd (omega only (some, ap length (way.rest_is ∙ ap (λ it. encode_all (it ++ after)) same)))
+        go (d ∷ others) same =
+            let (later, are, new_is, is) =
+              took_first (d ∷ others ++ after) c new (subst (λ it. AreScalars (it ++ after)) same still)
+                (first.0, sym (way.rest_is ∙ ap (λ it. encode_all (it ++ after)) same) ∙ first.1) in
+            let head_same : d ≡ c = cc only is in
+            let tail_same : later ≡ others ++ after = cc only is in
+            record {
+              others = others;
+              others_is = same ∙ ap (λ it. it ∷ others) head_same;
+              new_is = new_is ∙ ap encode_all tail_same;
+              now_scalars = subst AreScalars tail_same are;
+            }
+
+    judged_next : (c : ℕ) (new : List ℕ) (n : Next c new) (row step : ℕ) → IsRow rules row c → IsStep rules state row step →
+        (judged : Bool) → judged ≡ judgement rules is_extended (step / 32) (characters_of new) →
+        breaks rules is_extended (pushed way.passed before) (way.others ++ after) ≡ judged
+    judged_next c new n row step is_row is_step judged judged_is =
+        ap (λ it. breaks rules is_extended (pushed way.passed before) (it ++ after)) n.others_is
+        ∙ (is_step (pushed way.passed before) c is_row way.knows).1 is_extended (n.others ++ after)
+        ∙ ap (judgement rules is_extended (step / 32))
+            (sym (ap characters_of n.new_is ∙ characters_back (n.others ++ after) n.now_scalars))
+        ∙ sym judged_is
+
+    pub stops_there : length (encode_all after) < length rest → (c : ℕ) (new : List ℕ) → IsFirst rest c new →
+        (row step : ℕ) → IsRow rules row c → IsStep rules state row step →
+        (judged : Bool) → judged ≡ judgement rules is_extended (step / 32) (characters_of new) → judged ≡ true →
+        Runs rules is_extended before part after marked rest state now_marked
+    stops_there some c new first row step is_row is_step judged judged_is is =
+        record { way = way; stops = inr (judged_next c new (next some c new first) row step is_row is_step judged judged_is ∙ is); }
+
+    pub goes_on : length (encode_all after) < length rest → (c : ℕ) (new : List ℕ) → IsFirst rest c new →
+        (row step : ℕ) → IsRow rules row c → IsStep rules state row step →
+        (judged : Bool) → judged ≡ judgement rules is_extended (step / 32) (characters_of new) → judged ≡ false →
+        (then_state : ℕ) → then_state ≡ step % 32 → (then_marked : Bool) → then_marked ≡ (now_marked || marks rules c) →
+        PassesOver rules is_extended before part after marked new then_state then_marked
+    goes_on some c new first row step is_row is_step judged judged_is isn't then_state state_is then_marked then_is =
+        let n = next some c new first in
+        let on = pushed-append way.passed [ c ] before in
+        record {
+          passed = way.passed ++ [ c ];
+          others = n.others;
+          splits = way.splits ∙ ap (λ it. way.passed ++ it) n.others_is ∙ sym (append_assoc way.passed [ c ] n.others);
+          rest_is = n.new_is;
+          no_cut =
+            nocut-append (breaks rules is_extended) before way.passed c (n.others ++ after)
+              (subst (λ it. NoCut (breaks rules is_extended) before way.passed (it ++ after)) n.others_is way.no_cut)
+              (ap (λ it. breaks rules is_extended (pushed way.passed before) (it ++ after)) (sym n.others_is)
+                ∙ judged_next c new n row step is_row is_step judged judged_is ∙ isn't);
+          knows =
+            (subst (λ it. Knows rules it (pushed (way.passed ++ [ c ]) before)) (sym state_is)
+              (subst (Knows rules (step % 32)) (sym on) (is_step (pushed way.passed before) c is_row way.knows).0));
+          marked_is =
+            then_is ∙ ap (λ it. it || marks rules c) way.marked_is
+            ∙ or_later marked (any (marks rules) way.passed) (marks rules c)
+            ∙ ap (λ it. marked || it) (sym (any-append (marks rules) way.passed [ c ]));
+        }

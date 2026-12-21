@@ -1,0 +1,73 @@
+// Copyright 2026 The unicode-segmentation-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Cuts texts without splitting what a reader sees as one character, and proves what two such functions do.
+
+#![targets("x86_64-linux")]
+
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
+
+ghost { from Rattle.unicode_segmentation.specs use graphemes, joined };
+ghost { from std.List use reverse };
+
+/// The first `limit` grapheme clusters of a text. An emoji with a skin tone counts as one and stays whole.
+#[total]
+pub fn shortened(text: &str, limit: usize) -> String
+    ensures { result ≡ joined (take limit (graphemes true text.now)) }
+{
+    let mut kept = String::new();
+    let mut room = limit;
+    let mut clusters = text.graphemes(true);
+    while room > 0 {
+        let Some(cluster) = clusters.next() else { return kept };
+        kept.push_str(cluster);
+        room -= 1;
+    }
+    kept
+}
+
+/// The clusters of a text in reverse order, each of them as it was.
+#[total]
+pub fn reversed(text: &str) -> String
+    ensures { result ≡ joined (reverse (graphemes true text.now)) }
+{
+    let mut turned = String::new();
+    let mut clusters = text.graphemes(true);
+    while let Some(cluster) = clusters.next_back() {
+        turned.push_str(cluster);
+    }
+    turned
+}
+
+/// The calls that the README and the skill show, with what they give.
+#[unconfined]
+fn as_shown() {
+    let text = "Mr. Fox can't jump 3.5 feet. \u{1F44B}\u{1F3FD}!";
+    let mut words: Vec<&str> = Vec::new();
+    for word in text.unicode_words() {
+        words.push(word);
+    }
+    assert!(words.as_slice() == ["Mr", "Fox", "can't", "jump", "3.5", "feet"]);
+
+    // A thumb with a skin tone and a flag are two characters each, and one cluster each.
+    let text = "a\u{1F44D}\u{1F3FD}\u{1F1EF}\u{1F1F5}";
+    assert!(text.chars().count() == 5 && text.graphemes(true).count() == 3);
+    assert!(text.grapheme_indices(true).next_back() == Some((9, "\u{1F1EF}\u{1F1F5}")));
+
+    let mut cursor = GraphemeCursor::new(0, text.len(), true);
+    assert!(cursor.next_boundary(text, 0) == Ok(Some(1)));
+    assert!(cursor.next_boundary(text, 0) == Ok(Some(9)));
+}
+
+#[unconfined]
+fn main() {
+    as_shown();
+    for text in ["cafe\u{301}s", "\u{1F44D}\u{1F3FD}\u{1F1EF}\u{1F1F5}!", "\u{928}\u{92E}\u{938}\u{94D}\u{924}\u{947}"] {
+        println!("{}: {} characters, {} clusters", text, text.chars().count(), text.graphemes(true).count());
+        println!("  the first two: {}", shortened(text, 2));
+        println!("  reversed:      {}", reversed(text));
+    }
+    for sentence in "Is it 3.5 feet? Yes. So said Mr. Fox.".split_sentence_bounds() {
+        println!("sentence: {}", sentence);
+    }
+}

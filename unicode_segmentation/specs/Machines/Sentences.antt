@@ -1,0 +1,341 @@
+-- Copyright 2026 The unicode-segmentation-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the rules for sentences can still ask of the text before a place: ten things that hold or don't. The code keeps
+-- the number of a state, which stands for one answer to all of them.
+
+pub mod Data
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
+from Rattle.unicode_segmentation.specs use
+    SATerm, Sentence_Break, decide, is_carried_by, is_empty, is_separator, joins, lower_follows, near, near_two,
+    one_of, past, past_close, past_separator, sb, sentence_break, without_carried, ÷
+from Rattle.unicode_segmentation.specs.Laws.Bits use
+    all_below, at_both, at_each, for_both, has, same, same_means
+from Rattle.unicode_segmentation.specs.Machines.Sentences.Data use kinds, sentence_of, states, views
+from native.Bool use eqb, eqb-eq-true_iff, leb, ltb
+from native.List use get_or
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+use Rattle.unicode_segmentation.specs.Data.Sentences as s
+
+-- The characters before a place that count for the rules from SB6 on.
+abbrev pub counted : (before : List ℕ) → List ℕ
+counted = without_carried (sb [ s.Extend, s.Format ]) is_separator
+
+pub record Seen : Type 0 where
+  -- Nothing comes before.
+  pub start : Bool
+  -- SB3
+  pub cr : Bool
+  -- SB4
+  pub separator : Bool
+  -- SB6
+  pub full_stop : Bool
+  -- What `cased_stop` needs: Upper | Lower comes before.
+  pub cased : Bool
+  -- SB7
+  pub cased_stop : Bool
+  -- SB9
+  pub closed : Bool
+  -- SB8a, SB10, SB11
+  pub spaced : Bool
+  -- What `full_spaced` needs: ATerm Close* comes before.
+  pub full_closed : Bool
+  -- SB8
+  pub full_spaced : Bool
+
+abbrev pub look : (before : List ℕ) → Seen
+look before = record {
+  start = is_empty before;
+  cr = near (sb [ s.CR ]) before;
+  separator = near is_separator before;
+  full_stop = near (sb [ s.ATerm ]) (counted before);
+  cased = near (sb [ s.Upper, s.Lower ]) (counted before);
+  cased_stop = near_two (sb [ s.ATerm ]) (sb [ s.Upper, s.Lower ]) (counted before);
+  closed = near (sb SATerm) (past (sb [ s.Close ]) (counted before));
+  spaced = near (sb SATerm) (past_close (counted before));
+  full_closed = near (sb [ s.ATerm ]) (past (sb [ s.Close ]) (counted before));
+  full_spaced = near (sb [ s.ATerm ]) (past_close (counted before));
+}
+
+-- The same from a number, which has one bit for each field.
+abbrev pub of_bits : ℕ → Seen
+of_bits n = record {
+  start = not (has n 1);
+  cr = has n 2;
+  separator = has n 4;
+  full_stop = has n 8;
+  cased = has n 16;
+  cased_stop = has n 32;
+  closed = has n 64;
+  spaced = has n 128;
+  full_closed = has n 256;
+  full_spaced = has n 512;
+}
+
+abbrev pub same_seen : Seen → Seen → Bool
+same_seen a b =
+    same a.start b.start && same a.cr b.cr && same a.separator b.separator && same a.full_stop b.full_stop &&
+      same a.cased b.cased && same a.cased_stop b.cased_stop && same a.closed b.closed &&
+      same a.spaced b.spaced && same a.full_closed b.full_closed && same a.full_spaced b.full_spaced
+
+pub same_seen_means : (a b : Seen) → same_seen a b ≡ true → a ≡ b
+same_seen_means a b is = together
+    (same_means a.start b.start (grind_qf only is))
+    (same_means a.cr b.cr (grind_qf only is))
+    (same_means a.separator b.separator (grind_qf only is))
+    (same_means a.full_stop b.full_stop (grind_qf only is))
+    (same_means a.cased b.cased (grind_qf only is))
+    (same_means a.cased_stop b.cased_stop (grind_qf only is))
+    (same_means a.closed b.closed (grind_qf only is))
+    (same_means a.spaced b.spaced (grind_qf only is))
+    (same_means a.full_closed b.full_closed (grind_qf only is))
+    (same_means a.full_spaced b.full_spaced (grind_qf only is))
+  where
+    together :
+        a.start ≡ b.start →
+        a.cr ≡ b.cr →
+        a.separator ≡ b.separator →
+        a.full_stop ≡ b.full_stop →
+        a.cased ≡ b.cased →
+        a.cased_stop ≡ b.cased_stop →
+        a.closed ≡ b.closed →
+        a.spaced ≡ b.spaced →
+        a.full_closed ≡ b.full_closed →
+        a.full_spaced ≡ b.full_spaced →
+        a ≡ b
+    together p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 = λ i. record {
+      start = p0 i;
+      cr = p1 i;
+      separator = p2 i;
+      full_stop = p3 i;
+      cased = p4 i;
+      cased_stop = p5 i;
+      closed = p6 i;
+      spaced = p7 i;
+      full_closed = p8 i;
+      full_spaced = p9 i;
+    }
+
+-- The character belongs to the one before it, by SB5.
+abbrev pub is_carried : (it : ℕ) → Seen → Bool
+is_carried it seen = one_of [ s.Extend, s.Format ] it && not seen.start && not seen.separator
+
+-- The answers one character further, from that character's properties.
+abbrev pub turn : (it : ℕ) → Seen → Seen
+turn it seen = record {
+  start = false;
+  cr = one_of [ s.CR ] it;
+  separator = one_of [ s.Sep, s.CR, s.LF ] it;
+  full_stop = cond (is_carried it seen) seen.full_stop
+    (one_of [ s.ATerm ] it);
+  cased = cond (is_carried it seen) seen.cased
+    (one_of [ s.Upper, s.Lower ] it);
+  cased_stop = cond (is_carried it seen) seen.cased_stop
+    (one_of [ s.ATerm ] it && seen.cased);
+  closed = cond (is_carried it seen) seen.closed
+    (cond (one_of [ s.Close ] it) seen.closed (one_of SATerm it));
+  spaced = cond (is_carried it seen) seen.spaced
+    (cond (one_of [ s.Sp ] it) seen.spaced (cond (one_of [ s.Close ] it) seen.closed (one_of SATerm it)));
+  full_closed = cond (is_carried it seen) seen.full_closed
+    (cond (one_of [ s.Close ] it) seen.full_closed (one_of [ s.ATerm ] it));
+  full_spaced = cond (is_carried it seen) seen.full_spaced
+    (cond (one_of [ s.Sp ] it) seen.full_spaced (cond (one_of [ s.Close ] it) seen.full_closed (one_of [ s.ATerm ] it)));
+}
+
+apart : (carried : Bool) (f : List ℕ → Bool) (c : ℕ) (rest : List ℕ) →
+    f (cond carried (counted rest) (c ∷ counted rest)) ≡ cond carried (f (counted rest)) (f (c ∷ counted rest))
+apart true _ _ _ = refl
+apart false _ _ _ = refl
+
+carried_is : (c : ℕ) (before : List ℕ) →
+    sb [ s.Extend, s.Format ] c && is_carried_by is_separator before ≡ is_carried (Sentence_Break c) (look before)
+carried_is c [] = grind_qf
+carried_is c (d ∷ before) = grind_qf
+
+past-one : (is other : ℕ → Bool) (c : ℕ) (rest : List ℕ) →
+    near is (past other (c ∷ rest)) ≡ cond (other c) (near is (past other rest)) (is c)
+past-one is other c rest = go (other c)
+  where
+    go : (b : Bool) → near is (cond b (past other rest) (c ∷ rest)) ≡ cond b (near is (past other rest)) (is c)
+    go true = refl
+    go false = refl
+
+past-both : (is : ℕ → Bool) (c : ℕ) (rest : List ℕ) →
+    near is (past_close (c ∷ rest))
+    ≡ cond (sb [ s.Sp ] c) (near is (past_close rest))
+        (cond (sb [ s.Close ] c) (near is (past (sb [ s.Close ]) rest)) (is c))
+past-both is c rest = go (sb [ s.Sp ] c)
+  where
+    go : (b : Bool) →
+        near is (past (sb [ s.Close ]) (cond b (past (sb [ s.Sp ]) rest) (c ∷ rest)))
+        ≡ cond b (near is (past_close rest)) (cond (sb [ s.Close ] c) (near is (past (sb [ s.Close ]) rest)) (is c))
+    go true = refl
+    go false = past-one is (sb [ s.Close ]) c rest
+
+pub look-next : (c : ℕ) (before : List ℕ) → look (c ∷ before) ≡ turn (Sentence_Break c) (look before)
+look-next c before =
+    let carried = is_carried (Sentence_Break c) (look before) in
+    let part : (f : List ℕ → Bool) →
+          f (counted (c ∷ before)) ≡ cond carried (f (counted before)) (f (c ∷ counted before))
+      = λ f.
+        apart (sb [ s.Extend, s.Format ] c && is_carried_by is_separator before) f c before
+        ∙ ap (λ b. cond b (f (counted before)) (f (c ∷ counted before))) (carried_is c before) in
+    λ i. record {
+      start = false;
+      cr = sb [ s.CR ] c;
+      separator = is_separator c;
+      full_stop = part (near (sb [ s.ATerm ])) i;
+      cased = part (near (sb [ s.Upper, s.Lower ])) i;
+      cased_stop = part (near_two (sb [ s.ATerm ]) (sb [ s.Upper, s.Lower ])) i;
+      closed =
+        (part (λ it. near (sb SATerm) (past (sb [ s.Close ]) it))
+          ∙ ap (cond carried (near (sb SATerm) (past (sb [ s.Close ]) (counted before))))
+              (past-one (sb SATerm) (sb [ s.Close ]) c (counted before))) i;
+      spaced =
+        (part (λ it. near (sb SATerm) (past_close it))
+          ∙ ap (cond carried (near (sb SATerm) (past_close (counted before))))
+              (past-both (sb SATerm) c (counted before))) i;
+      full_closed =
+        (part (λ it. near (sb [ s.ATerm ]) (past (sb [ s.Close ]) it))
+          ∙ ap (cond carried (near (sb [ s.ATerm ]) (past (sb [ s.Close ]) (counted before))))
+              (past-one (sb [ s.ATerm ]) (sb [ s.Close ]) c (counted before))) i;
+      full_spaced =
+        (part (λ it. near (sb [ s.ATerm ]) (past_close it))
+          ∙ ap (cond carried (near (sb [ s.ATerm ]) (past_close (counted before))))
+              (past-both (sb [ s.ATerm ]) c (counted before))) i;
+    }
+
+-- The rules once more, where a character comes next. `then_lower` is whether what SB8 looks for comes after the place.
+abbrev pub cuts : (it : ℕ) → Seen → (then_lower : Bool) → Bool
+cuts it seen then_lower = decide [
+    (seen.start || false, ÷),
+    (seen.cr && one_of [ s.LF ] it, joins),
+    (seen.separator, ÷),
+    (one_of [ s.Extend, s.Format ] it, joins),
+    (seen.full_stop && one_of [ s.Numeric ] it, joins),
+    (seen.cased_stop && one_of [ s.Upper ] it, joins),
+    (seen.full_spaced && then_lower, joins),
+    (seen.spaced && one_of (s.SContinue ∷ SATerm) it, joins),
+    (seen.closed && one_of [ s.Close, s.Sp, s.Sep, s.CR, s.LF ] it, joins),
+    (seen.spaced && one_of [ s.Sp, s.Sep, s.CR, s.LF ] it, joins),
+    (seen.spaced, ÷)
+  ] joins
+
+-- Where SB4 has not cut, no separator is just before, not even with what it carries.
+no_separator : (before : List ℕ) → near is_separator before ≡ false → past_separator (counted before) ≡ counted before
+no_separator [] _ = refl
+no_separator (c ∷ before) isn't =
+    go (sb [ s.Extend, s.Format ] c && is_carried_by is_separator before) refl (no_separator before)
+  where
+    uncarried : (rest : List ℕ) → is_carried_by is_separator rest ≡ true → near is_separator rest ≡ false
+    uncarried [] _ = refl
+    uncarried (d ∷ _) is = grind_qf only is
+    go : (b : Bool) → sb [ s.Extend, s.Format ] c && is_carried_by is_separator before ≡ b →
+        (near is_separator before ≡ false → past_separator (counted before) ≡ counted before) →
+        past_separator (cond b (counted before) (c ∷ counted before)) ≡ cond b (counted before) (c ∷ counted before)
+    go true is later = later (uncarried before (grind_qf only is))
+    go false _ _ = rw isn't refl
+
+-- What SB8 looks for, from the class of the first character and from what comes after that.
+abbrev pub lower_from : (it : ℕ) (later : Bool) → Bool
+lower_from it later =
+    cond (one_of [ s.OLetter, s.Upper, s.Lower, s.Sep, s.CR, s.LF, s.STerm, s.ATerm ] it) (one_of [ s.Lower ] it) later
+
+pub lower_next : (c : ℕ) (after : List ℕ) → lower_follows (c ∷ after) ≡ lower_from (Sentence_Break c) (lower_follows after)
+lower_next c after = go (sb [ s.OLetter, s.Upper, s.Lower, s.Sep, s.CR, s.LF, s.STerm, s.ATerm ] c)
+  where
+    go : (b : Bool) →
+        near (sb [ s.Lower ])
+          (cond (not b)
+            (past (λ c. not (sb [ s.OLetter, s.Upper, s.Lower, s.Sep, s.CR, s.LF, s.STerm, s.ATerm ] c)) after)
+            (c ∷ after))
+        ≡ cond b (sb [ s.Lower ] c) (lower_follows after)
+    go true = refl
+    go false = refl
+
+pub cuts_is : (c : ℕ) (before after : List ℕ) →
+    sentence_break before (c ∷ after)
+    ≡ cuts (Sentence_Break c) (look before) (lower_from (Sentence_Break c) (lower_follows after))
+cuts_is c before after = go (near is_separator before) refl
+  where
+    go : (b : Bool) → near is_separator before ≡ b →
+        sentence_break before (c ∷ after)
+        ≡ cuts (Sentence_Break c) (look before) (lower_from (Sentence_Break c) (lower_follows after))
+    go true is = grind_qf only is
+    go false isn't = grind_qf only (isn't, no_separator before isn't, lower_next c after)
+
+-- ---- The tables
+
+-- What a verdict of the table means: 0 is no break, 1 is a break, and 2 is one unless SB8 finds a lowercase letter.
+abbrev pub judged : (verdict : ℕ) (then_lower : Bool) → Bool
+judged verdict then_lower = eqb verdict 1 || (eqb verdict 2 && not then_lower)
+
+-- The character has the property of this kind.
+pub record IsKind (kind c : ℕ) : Type 0 where
+  pub small : kind < kinds
+  pub sentence : Sentence_Break c ≡ get_or sentence_of kind 0
+
+-- The state stands for what is before.
+pub record Knows (state : ℕ) (before : List ℕ) : Type 0 where
+  pub small : state < states
+  pub seen : look before ≡ of_bits (get_or views state 0)
+
+abbrev pub is_judged : (state kind step : ℕ) (later : Bool) → Bool
+is_judged state kind step later =
+    same (cuts (get_or sentence_of kind 0) (of_bits (get_or views state 0)) (lower_from (get_or sentence_of kind 0) later))
+      (judged (step / 32) later)
+
+abbrev pub is_step : (state kind step : ℕ) → Bool
+is_step state kind step =
+    ltb (step % 32) states
+      && same_seen (turn (get_or sentence_of kind 0) (of_bits (get_or views state 0)))
+          (of_bits (get_or views (step % 32) 0))
+      && for_both (is_judged state kind step)
+
+abbrev pub are_steps : (steps : List ℕ) → Bool
+are_steps steps = all_below states λ state. all_below kinds λ kind. is_step state kind (get_or steps (state * 32 + kind) 0)
+
+pub knows_start : Knows 0 []
+knows_start = record { small = omega; seen = refl }
+
+mod _ (steps : List ℕ) (fine : are_steps steps ≡ true) where
+  step_at : (state kind : ℕ) → state < states → kind < kinds →
+      is_step state kind (get_or steps (state * 32 + kind) 0) ≡ true
+  step_at state kind low small =
+      at_each kinds (λ kind. is_step state kind (get_or steps (state * 32 + kind) 0))
+        (at_each states (λ state. all_below kinds λ kind. is_step state kind (get_or steps (state * 32 + kind) 0))
+          fine state low) kind small
+
+  pub knows_next : (state kind c : ℕ) (before : List ℕ) → Knows state before → IsKind kind c →
+      Knows (get_or steps (state * 32 + kind) 0 % 32) (c ∷ before)
+  knows_next state kind c before knows is = record {
+    small = grind only (step_at state kind knows.small is.small);
+    seen =
+      look-next c before
+      ∙ (λ i. turn (is.sentence i) (knows.seen i))
+      ∙ same_seen_means _ _ (grind_qf only (step_at state kind knows.small is.small));
+  }
+
+  pub judged_is : (state kind c : ℕ) (before after : List ℕ) → Knows state before → IsKind kind c →
+      sentence_break before (c ∷ after) ≡ judged (get_or steps (state * 32 + kind) 0 / 32) (lower_follows after)
+  judged_is state kind c before after knows is =
+      cuts_is c before after
+      ∙ (λ i. cuts (is.sentence i) (knows.seen i) (lower_from (is.sentence i) (lower_follows after)))
+      ∙ same_means _ _
+          (at_both (is_judged state kind (get_or steps (state * 32 + kind) 0))
+            (grind_qf only (step_at state kind knows.small is.small)) (lower_follows after))
+
+-- ---- Classes by the number of a kind
+
+abbrev pub is_meant : (kind : ℕ) → Bool
+is_meant kind =
+    let it = get_or sentence_of kind 0 in
+    same (leb 1 kind && leb kind 3 || leb 7 kind && leb kind 9 || eqb kind 11 || eqb kind 13)
+      (one_of [ s.OLetter, s.Upper, s.Lower, s.Sep, s.CR, s.LF, s.STerm, s.ATerm ] it)
+      && same (eqb kind 7) (one_of [ s.Lower ] it)
+
+pub meant : (kind : ℕ) → kind < kinds → is_meant kind ≡ true
+meant = at_each kinds is_meant refl

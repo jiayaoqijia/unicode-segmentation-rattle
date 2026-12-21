@@ -1,0 +1,224 @@
+-- Copyright 2026 The unicode-segmentation-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The code finds what the tables have: rows, steps, and what the text before doesn't matter for.
+from RattleGenerated.Prelude use ThisTarget
+mod Lookups ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.unicode_segmentation.crate.needs use
+    rules-between-returns-goal, rules-look_up-in_bounds-rows-goal, rules-look_up-overflow_add-at-goal,
+    rules-look_up-returns-goal, rules-row-look_up-else-truncating_cast-eq1-requires-clause-row-goal,
+    rules-row-look_up-requires-clause-row-goal, rules-row-look_up-then-truncating_cast-eq1-requires-clause-row-goal,
+    rules-row-returns-else-code-ge917504-goal, rules-row-returns-goal, rules-settled-returns-goal,
+    rules-step-returns-goal
+from Rattle.unicode_segmentation.specs.Cutting use IsRow, IsStep, IsVerdict, Knows
+from Rattle.unicode_segmentation.specs.Laws.Table use
+    row_high, row_in, row_low, row_none, row_of, unpacked, unpacked_at
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, length
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use none, some, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+use Rattle.unicode_segmentation.crate.proofs.Rules as rules
+
+found_is : (list : List ℕ) (i v : ℕ) → get_elem? list i ≡ some v → v ≡ get_or list i 0
+found_is [] _ _ is = absurd (cc only is)
+found_is (_ ∷ _) zero _ is = some_inj.0 (sym is)
+found_is (_ ∷ list) (suc i) v is = found_is list i v is
+
+pub rules-look_up-overflow_add-at {𝓁} : rules-look_up-overflow_add-at-goal {𝓁}
+rules-look_up-overflow_add-at known =
+    omega only (known.requires.place, known.ranges-index.value, known.wide_words.address_space)
+
+pub rules-look_up-in_bounds-rows {𝓁} : rules-look_up-in_bounds-rows-goal {𝓁}
+rules-look_up-in_bounds-rows known =
+    let is = found_is known.args.index.now known.args.block known.element-index.value known.element-index.is in
+    omega only (is, known.requires.row, known.at.is)
+
+pub rules-look_up-returns {𝓁} : rules-look_up-returns-goal {𝓁}
+rules-look_up-returns known =
+    let rows = known.args.rows.now in
+    let at = known.at.result in
+    let block = found_is known.args.index.now known.args.block known.element-index.value known.element-index.is in
+    let same : at ≡ get_or known.args.index.now known.args.block 0 * 64 + known.args.place =
+      known.at.is ∙ ap (λ it. it * 64 + known.args.place) block in
+    ap (λ it. it / 2 ^ (at % 8 * 8) % 256) (found_is rows (at / 8) known.element-rows.value known.element-rows.is)
+    ∙ ap (λ it. get_or rows (at / 8) 0 / 2 ^ it % 256) {x = at % 8 * 8} {y = 8 * (at % 8)} omega
+    ∙ sym (unpacked_at rows at) ∙ ap (λ it. get_or (unpacked rows) it 0) same
+
+pub rules-row-returns-else-code-ge917504 {𝓁} : rules-row-returns-else-code-ge917504-goal {𝓁}
+rules-row-returns-else-code-ge917504 g known =
+    let c = known.args.c in
+    let r = g.RULES in
+    let sides : (c < 0xE0000) ⊎ (0xE1000 ≤ c) =
+      elim known.not-then-code-ge917504.branch [
+        inl way ↦ inl (omega only (way.if-code-ge917504.is, known.code.is))
+      | inr way ↦ inr (omega only (way.if-code-lt921600.is, known.code.is))
+      ] in
+    subst (λ it. IsRow r it c)
+      (row_none (rules.index_of {𝓁} r) (unpacked (rules.rows_of {𝓁} r)) c
+        (omega only (known.if-code-lt262144.is, known.code.is)) sides)
+      (rules.row_is {𝓁} r c (omega only known.ranges.c-is_char))
+
+-- The block that the code looks in is the character's.
+in_block : (index rows : List ℕ) (c code block : ℕ) → code ≡ c →
+    ((c < 0x40000) × (block ≡ c / 64)) ⊎ ((0xE0000 ≤ c) × (c < 0xE1000) × (block ≡ 4096 + (c - 0xE0000) / 64)) →
+    (block < 4160) × (row_in index rows block (code % 64) ≡ row_of index rows c)
+in_block index rows c code block same (inl (low, is)) =
+    (omega only (low, is), (λ i. row_in index rows (is i) (same i % 64)) ∙ sym (row_low index rows c low))
+in_block index rows c code block same (inr (high, less, is)) =
+    (omega only (high, less, is), (λ i. row_in index rows (is i) (same i % 64)) ∙ sym (row_high index rows c high less))
+
+pub rules-row-look_up-requires-clause-row {𝓁} : rules-row-look_up-requires-clause-row-goal {𝓁}
+rules-row-look_up-requires-clause-row g known =
+    rules.in_rows {𝓁} 0 known.if-code-lt262144.block (known.code.result % 64) (
+      elim known.if-code-lt262144.branch [
+        inl way ↦ omega only (way.if-code-lt262144.is, way.block.is, way.block-is)
+      | inr way ↦ omega only (way.if-code-lt921600.is, way.block.is, way.block-is)
+      ]) omega
+
+pub rules-row-look_up-then-truncating_cast-eq1-requires-clause-row {𝓁} :
+    rules-row-look_up-then-truncating_cast-eq1-requires-clause-row-goal {𝓁}
+rules-row-look_up-then-truncating_cast-eq1-requires-clause-row g known =
+    rules.in_rows {𝓁} 1 known.if-code-lt262144.block (known.code.result % 64) (
+      elim known.if-code-lt262144.branch [
+        inl way ↦ omega only (way.if-code-lt262144.is, way.block.is, way.block-is)
+      | inr way ↦ omega only (way.if-code-lt921600.is, way.block.is, way.block-is)
+      ]) omega
+
+pub rules-row-look_up-else-truncating_cast-eq1-requires-clause-row {𝓁} :
+    rules-row-look_up-else-truncating_cast-eq1-requires-clause-row-goal {𝓁}
+rules-row-look_up-else-truncating_cast-eq1-requires-clause-row g known =
+    rules.in_rows {𝓁} 2 known.if-code-lt262144.block (known.code.result % 64) (
+      elim known.if-code-lt262144.branch [
+        inl way ↦ omega only (way.if-code-lt262144.is, way.block.is, way.block-is)
+      | inr way ↦ omega only (way.if-code-lt921600.is, way.block.is, way.block-is)
+      ]) omega
+
+pub rules-row-returns {𝓁} : rules-row-returns-goal {𝓁}
+rules-row-returns g known =
+    let r = g.RULES in
+    let c = known.args.c in
+    let block = known.if-code-lt262144.block in
+    let place = known.code.result % 64 in
+    let small = known.ranges.generics-RULES in
+    let here : ((c < 0x40000) × (block ≡ c / 64)) ⊎ ((0xE0000 ≤ c) × (c < 0xE1000) × (block ≡ 4096 + (c - 0xE0000) / 64)) =
+      elim known.if-code-lt262144.branch [
+        inl way ↦
+          inl (omega only (way.if-code-lt262144.is, known.code.is),
+            omega only (way.block.is, way.block-is, known.code.is))
+      | inr way ↦
+          inr (omega only (way.if-code-ge917504.is, known.code.is), omega only (way.if-code-lt921600.is, known.code.is),
+            omega only (way.block.is, way.block-is, known.code.is))
+      ] in
+    let index = rules.index_of {𝓁} r in
+    let rows = unpacked (rules.rows_of {𝓁} r) in
+    let is : known.if-truncating_cast-eq0.value ≡ row_in index rows block place =
+      elim known.if-truncating_cast-eq0.branch [
+        inl way ↦
+          let zero_is : 0 ≡ r = omega only (small, way.if-truncating_cast-eq0.is) in
+          way.value-is ∙ way.look_up.ensures.value
+          ∙ ap (λ r. row_in (rules.index_of {𝓁} r) (unpacked (rules.rows_of {𝓁} r)) block place) zero_is
+      | inr way ↦
+          way.value-is
+          ∙ elim way.if-truncating_cast-eq1.branch [
+            inl one ↦
+              let one_is : 1 ≡ r = omega only (small, one.if-truncating_cast-eq1.is) in
+              one.value-is ∙ one.look_up-then-truncating_cast-eq1.ensures.value
+              ∙ ap (λ r. row_in (rules.index_of {𝓁} r) (unpacked (rules.rows_of {𝓁} r)) block place) one_is
+          | inr more ↦
+              let from_two : 2 ≤ r =
+                omega only (small, way.if-truncating_cast-eq0.is, more.if-truncating_cast-eq1.is) in
+              more.value-is ∙ more.look_up-else-truncating_cast-eq1.ensures.value
+              ∙ (λ i. row_in (sym (rules.index_same {𝓁} r from_two) i)
+                    (unpacked (sym (rules.rows_same {𝓁} r from_two) i)) block place)
+          ]
+      ] in
+    subst (λ it. IsRow r it c) (sym (is ∙ (in_block index rows c known.code.result block known.code.is here).1))
+      (rules.row_is {𝓁} r c (omega only known.ranges.c-is_char))
+
+pub rules-step-returns {𝓁} : rules-step-returns-goal {𝓁}
+rules-step-returns g known =
+    let r = g.RULES in
+    let at = known.args.state * 32 + known.args.row % 32 in
+    let small = known.ranges.generics-RULES in
+    let found : (list : List ℕ) (v : ℕ) → get_elem? list known.at.result ≡ some v → v ≡ get_or list at 0 =
+      λ list v is. found_is list known.at.result v is ∙ ap (λ it. get_or list it 0) known.at.is in
+    let is : known.if-truncating_cast-eq0.value ≡ get_or (rules.steps_of {𝓁} r) at 0 =
+      elim known.if-truncating_cast-eq0.branch [
+        inl way ↦
+          let zero_is : 0 ≡ r = omega only (small, way.if-truncating_cast-eq0.is) in
+          way.value-is ∙ found (rules.steps_of {𝓁} 0) way.element-value.value way.element-value.is
+          ∙ ap (λ r. get_or (rules.steps_of {𝓁} r) at 0) zero_is
+      | inr way ↦
+          way.value-is
+          ∙ elim way.if-truncating_cast-eq1.branch [
+            inl one ↦
+              let one_is : 1 ≡ r = omega only (small, one.if-truncating_cast-eq1.is) in
+              one.value-is ∙ found (rules.steps_of {𝓁} 1) one.element-value.value one.element-value.is
+              ∙ ap (λ r. get_or (rules.steps_of {𝓁} r) at 0) one_is
+          | inr more ↦
+              let from_two : 2 ≤ r =
+                omega only (small, way.if-truncating_cast-eq0.is, more.if-truncating_cast-eq1.is) in
+              more.value-is ∙ found (rules.steps_of {𝓁} 2) more.element-value.value more.element-value.is
+              ∙ ap (λ list. get_or list at 0) (sym (rules.steps_same {𝓁} r from_two))
+          ]
+      ] in
+    subst (IsStep r known.args.state known.args.row) (sym is) (rules.step_is {𝓁} r known.args.state known.args.row)
+
+pub rules-settled-returns {𝓁} : rules-settled-returns-goal {𝓁}
+rules-settled-returns g known state c before same is_row are =
+    let r = g.RULES in
+    let at = known.args.row % 32 in
+    let small = known.requires in
+    let found : (list : List ℕ) (v : ℕ) → get_elem? list known.kind.result ≡ some v → v ≡ get_or list at 0 =
+      λ list v is. found_is list known.kind.result v is ∙ ap (λ it. get_or list it 0) known.kind.is in
+    let is : known.if-truncating_cast-eq0.state ≡ get_or (rules.settled_of {𝓁} r) at 0 =
+      elim known.if-truncating_cast-eq0.branch [
+        inl way ↦
+          let zero_is : 0 ≡ r = omega only (small, way.if-truncating_cast-eq0.is) in
+          way.state-is ∙ found (rules.settled_of {𝓁} 0) way.element-value.value way.element-value.is
+          ∙ ap (λ r. get_or (rules.settled_of {𝓁} r) at 0) zero_is
+      | inr way ↦
+          let one_is : 1 ≡ r = omega only (small, way.if-truncating_cast-eq0.is) in
+          way.state-is ∙ found (rules.settled_of {𝓁} 1) way.element-value.value way.element-value.is
+          ∙ ap (λ r. get_or (rules.settled_of {𝓁} r) at 0) one_is
+      ] in
+    elim known.if-state-eq255.branch [
+      inl way ↦ absurd (cc only (same, way.value-is))
+    | inr way ↦
+        let state_is : state ≡ get_or (rules.settled_of {𝓁} r) at 0 = some_inj.0 (sym same ∙ way.value-is) ∙ is in
+        let knows : Knows r state (c ∷ before) =
+          subst (λ it. Knows r it (c ∷ before)) (sym state_is)
+            (rules.settled_knows {𝓁} r known.args.row c before small is_row are
+              (λ no. way.if-state-eq255.is (is ∙ no))) in
+        (rules.knows_small {𝓁} r state (c ∷ before) knows, knows)
+    ]
+
+pub rules-between-returns {𝓁} : rules-between-returns-goal {𝓁}
+rules-between-returns g known verdict c d before same is_one is_two are =
+    let r = g.RULES in
+    let at = known.args.one % 32 * 32 + known.args.two % 32 in
+    let small = known.requires in
+    let found : (list : List ℕ) (v : ℕ) → get_elem? list known.at.result ≡ some v → v ≡ get_or list at 0 =
+      λ list v is. found_is list known.at.result v is ∙ ap (λ it. get_or list it 0) known.at.is in
+    let is : known.if-truncating_cast-eq0.verdict ≡ get_or (rules.pairs_of {𝓁} r) at 0 =
+      elim known.if-truncating_cast-eq0.branch [
+        inl way ↦
+          let zero_is : 0 ≡ r = omega only (small, way.if-truncating_cast-eq0.is) in
+          way.verdict-is ∙ found (rules.pairs_of {𝓁} 0) way.element-value.value way.element-value.is
+          ∙ ap (λ r. get_or (rules.pairs_of {𝓁} r) at 0) zero_is
+      | inr way ↦
+          let one_is : 1 ≡ r = omega only (small, way.if-truncating_cast-eq0.is) in
+          way.verdict-is ∙ found (rules.pairs_of {𝓁} 1) way.element-value.value way.element-value.is
+          ∙ ap (λ r. get_or (rules.pairs_of {𝓁} r) at 0) one_is
+      ] in
+    elim known.if-verdict-eq7.branch [
+      inl way ↦ absurd (cc only (same, way.value-is))
+    | inr way ↦
+        let verdict_is : verdict ≡ get_or (rules.pairs_of {𝓁} r) at 0 = some_inj.0 (sym same ∙ way.value-is) ∙ is in
+        subst (λ it. IsVerdict r it (c ∷ before) d) (sym verdict_is)
+          (rules.pair_knows {𝓁} r known.args.one known.args.two c d before small is_one is_two are
+            (λ no. way.if-verdict-eq7.is (is ∙ no)))
+    ]

@@ -1,0 +1,8 @@
+-- Copyright 2026 The unicode-segmentation-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The values and ranges of Unicode's properties, by `tools/generate.py`.
+pub mod Characters
+pub mod Graphemes
+pub mod Sentences
+pub mod Words

@@ -1,0 +1,296 @@
+-- Copyright 2026 The unicode-segmentation-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the rules for grapheme clusters can still ask of the text before a place: eleven things that hold or don't. The
+-- code keeps the number of a state, which stands for one answer to all of them.
+
+pub mod Data
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
+from Rattle.unicode_segmentation.specs use
+    Class, behind, decide, gcb, grapheme_break, incb, is_empty, is_odd_run, is_pictographic, joins, near, one_of,
+    past, ÷, Grapheme_Cluster_Break, Indic_Conjunct_Break
+from Rattle.unicode_segmentation.specs.Laws.Bits use
+    all_below, at_both, at_each, for_both, has, same, same_means
+from Rattle.unicode_segmentation.specs.Machines.Graphemes.Data use conjunct_of, grapheme_of, kinds, pictographic_of, states, views
+from native.Bool use eqb, eqb-eq-true_iff, leb, ltb
+from native.List use get_or
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from Rattle.unicode_segmentation.specs.Data.Graphemes use
+    CR, Control, Extend, InCB_Consonant, InCB_Extend, InCB_Linker, L, LF, LV, LVT, Prepend, Regional_Indicator,
+    SpacingMark, T, V, ZWJ
+
+pub record Seen : Type 0 where
+  -- Nothing comes before.
+  pub start : Bool
+  -- GB3
+  pub cr : Bool
+  -- GB4
+  pub control : Bool
+  -- GB6
+  pub l : Bool
+  -- GB7
+  pub v : Bool
+  -- GB8
+  pub t : Bool
+  -- GB9b
+  pub prepend : Bool
+  -- GB9c
+  pub linked : Bool
+  -- What `joined` needs: ExtPict Extend* comes before.
+  pub picture : Bool
+  -- GB11
+  pub joined : Bool
+  -- GB12, GB13
+  pub odd : Bool
+
+abbrev pub look : (before : List ℕ) → Seen
+look before = record {
+  start = is_empty before;
+  cr = near (gcb [ CR ]) before;
+  control = near (gcb [ Control, CR, LF ]) before;
+  l = near (gcb [ L ]) before;
+  v = near (gcb [ LV, V ]) before;
+  t = near (gcb [ LVT, T ]) before;
+  prepend = near (gcb [ Prepend ]) before;
+  linked = near (incb InCB_Linker) (past (incb InCB_Extend) before);
+  picture = near is_pictographic (past (gcb [ Extend ]) before);
+  joined = near (gcb [ ZWJ ]) before && near is_pictographic (past (gcb [ Extend ]) (behind before));
+  odd = is_odd_run (gcb [ Regional_Indicator ]) before;
+}
+
+-- The same from a number, which has one bit for each field.
+abbrev pub of_bits : ℕ → Seen
+of_bits n = record {
+  start = not (has n 1);
+  cr = has n 2;
+  control = has n 4;
+  l = has n 8;
+  v = has n 16;
+  t = has n 32;
+  prepend = has n 64;
+  linked = has n 128;
+  picture = has n 256;
+  joined = has n 512;
+  odd = has n 1024;
+}
+
+abbrev pub same_seen : Seen → Seen → Bool
+same_seen a b =
+    same a.start b.start && same a.cr b.cr && same a.control b.control && same a.l b.l && same a.v b.v &&
+      same a.t b.t && same a.prepend b.prepend && same a.linked b.linked && same a.picture b.picture &&
+      same a.joined b.joined && same a.odd b.odd
+
+pub same_seen_means : (a b : Seen) → same_seen a b ≡ true → a ≡ b
+same_seen_means a b is = together
+    (same_means a.start b.start (grind_qf only is))
+    (same_means a.cr b.cr (grind_qf only is))
+    (same_means a.control b.control (grind_qf only is))
+    (same_means a.l b.l (grind_qf only is))
+    (same_means a.v b.v (grind_qf only is))
+    (same_means a.t b.t (grind_qf only is))
+    (same_means a.prepend b.prepend (grind_qf only is))
+    (same_means a.linked b.linked (grind_qf only is))
+    (same_means a.picture b.picture (grind_qf only is))
+    (same_means a.joined b.joined (grind_qf only is))
+    (same_means a.odd b.odd (grind_qf only is))
+  where
+    together :
+        a.start ≡ b.start →
+        a.cr ≡ b.cr →
+        a.control ≡ b.control →
+        a.l ≡ b.l →
+        a.v ≡ b.v →
+        a.t ≡ b.t →
+        a.prepend ≡ b.prepend →
+        a.linked ≡ b.linked →
+        a.picture ≡ b.picture →
+        a.joined ≡ b.joined →
+        a.odd ≡ b.odd →
+        a ≡ b
+    together p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 = λ i. record {
+      start = p0 i;
+      cr = p1 i;
+      control = p2 i;
+      l = p3 i;
+      v = p4 i;
+      t = p5 i;
+      prepend = p6 i;
+      linked = p7 i;
+      picture = p8 i;
+      joined = p9 i;
+      odd = p10 i;
+    }
+
+near-past : (is other : Class) (c : ℕ) (rest : List ℕ) →
+    near is (past other (c ∷ rest)) ≡ cond (other c) (near is (past other rest)) (is c)
+near-past is other c rest = go (other c)
+  where
+    go : (b : Bool) → near is (cond b (past other rest) (c ∷ rest)) ≡ cond b (near is (past other rest)) (is c)
+    go true = refl
+    go false = refl
+
+-- The answers one character further, from that character's properties.
+abbrev pub turn : (g conjunct : ℕ) (pictographic : Bool) → Seen → Seen
+turn g conjunct pictographic seen = record {
+  start = false;
+  cr = one_of [ CR ] g;
+  control = one_of [ Control, CR, LF ] g;
+  l = one_of [ L ] g;
+  v = one_of [ LV, V ] g;
+  t = one_of [ LVT, T ] g;
+  prepend = one_of [ Prepend ] g;
+  linked = cond (eqb conjunct InCB_Extend) seen.linked (eqb conjunct InCB_Linker);
+  picture = cond (one_of [ Extend ] g) seen.picture pictographic;
+  joined = one_of [ ZWJ ] g && seen.picture;
+  odd = one_of [ Regional_Indicator ] g && not seen.odd;
+}
+
+pub look-next : (c : ℕ) (before : List ℕ) →
+    look (c ∷ before) ≡ turn (Grapheme_Cluster_Break c) (Indic_Conjunct_Break c) (is_pictographic c) (look before)
+look-next c before = λ i. record {
+  start = false;
+  cr = gcb [ CR ] c;
+  control = gcb [ Control, CR, LF ] c;
+  l = gcb [ L ] c;
+  v = gcb [ LV, V ] c;
+  t = gcb [ LVT, T ] c;
+  prepend = gcb [ Prepend ] c;
+  linked = near-past (incb InCB_Linker) (incb InCB_Extend) c before i;
+  picture = near-past is_pictographic (gcb [ Extend ]) c before i;
+  joined = gcb [ ZWJ ] c && near is_pictographic (past (gcb [ Extend ]) before);
+  odd = gcb [ Regional_Indicator ] c && not (is_odd_run (gcb [ Regional_Indicator ]) before);
+}
+
+-- The rules once more, where a character comes next.
+abbrev pub cuts : (is_extended : Bool) (g conjunct : ℕ) (pictographic : Bool) → Seen → Bool
+cuts is_extended g conjunct pictographic seen = decide [
+    (seen.start || false, ÷),
+    (seen.cr && one_of [ LF ] g, joins),
+    (seen.control || one_of [ Control, CR, LF ] g, ÷),
+    (seen.l && one_of [ L, V, LV, LVT ] g, joins),
+    (seen.v && one_of [ V, T ] g, joins),
+    (seen.t && one_of [ T ] g, joins),
+    (one_of [ Extend, ZWJ ] g, joins),
+    (is_extended && one_of [ SpacingMark ] g, joins),
+    (is_extended && seen.prepend, joins),
+    (is_extended && seen.linked && eqb conjunct InCB_Consonant, joins),
+    (seen.joined && pictographic, joins),
+    (seen.odd && one_of [ Regional_Indicator ] g, joins)
+  ] ÷
+
+pub cuts_is : (is_extended : Bool) (c : ℕ) (before after : List ℕ) →
+    grapheme_break is_extended before (c ∷ after)
+    ≡ cuts is_extended (Grapheme_Cluster_Break c) (Indic_Conjunct_Break c) (is_pictographic c) (look before)
+cuts_is is_extended c before after = grind_qf
+
+-- ---- The tables
+
+-- What a verdict of the table means: 0 is no break, 1 is a break, and 2 is one between legacy clusters only.
+abbrev pub judged : (is_extended : Bool) (verdict : ℕ) → Bool
+judged is_extended verdict = eqb verdict 1 || (eqb verdict 2 && not is_extended)
+
+-- The character has the properties of this kind.
+pub record IsKind (kind c : ℕ) : Type 0 where
+  pub small : kind < kinds
+  pub grapheme : Grapheme_Cluster_Break c ≡ get_or grapheme_of kind 0
+  pub conjunct : Indic_Conjunct_Break c ≡ get_or conjunct_of kind 0
+  pub pictographic : is_pictographic c ≡ eqb (get_or pictographic_of kind 0) 1
+
+-- The state stands for what is before.
+pub record Knows (state : ℕ) (before : List ℕ) : Type 0 where
+  pub small : state < states
+  pub seen : look before ≡ of_bits (get_or views state 0)
+
+abbrev pub is_step : (state kind step : ℕ) → Bool
+is_step state kind step =
+    let g = get_or grapheme_of kind 0 in
+    let conjunct = get_or conjunct_of kind 0 in
+    let pictographic = eqb (get_or pictographic_of kind 0) 1 in
+    let seen = of_bits (get_or views state 0) in
+    ltb (step % 32) states
+      && same_seen (turn g conjunct pictographic seen) (of_bits (get_or views (step % 32) 0))
+      && for_both λ is_extended. same (cuts is_extended g conjunct pictographic seen) (judged is_extended (step / 32))
+
+abbrev pub are_steps : (steps : List ℕ) → Bool
+are_steps steps = all_below states λ state. all_below kinds λ kind. is_step state kind (get_or steps (state * 32 + kind) 0)
+
+pub knows_start : Knows 0 []
+knows_start = record { small = omega; seen = refl }
+
+mod _ (steps : List ℕ) (fine : are_steps steps ≡ true) where
+  step_at : (state kind : ℕ) → state < states → kind < kinds →
+      is_step state kind (get_or steps (state * 32 + kind) 0) ≡ true
+  step_at state kind low small =
+      at_each kinds (λ kind. is_step state kind (get_or steps (state * 32 + kind) 0))
+        (at_each states (λ state. all_below kinds λ kind. is_step state kind (get_or steps (state * 32 + kind) 0))
+          fine state low) kind small
+
+  pub knows_next : (state kind c : ℕ) (before : List ℕ) → Knows state before → IsKind kind c →
+      Knows (get_or steps (state * 32 + kind) 0 % 32) (c ∷ before)
+  knows_next state kind c before knows is = record {
+    small = grind only (step_at state kind knows.small is.small);
+    seen =
+      look-next c before
+      ∙ (λ i. turn (is.grapheme i) (is.conjunct i) (is.pictographic i) (knows.seen i))
+      ∙ same_seen_means _ _ (grind_qf only (step_at state kind knows.small is.small));
+  }
+
+  pub judged_is : (is_extended : Bool) (state kind c : ℕ) (before after : List ℕ) → Knows state before → IsKind kind c →
+      grapheme_break is_extended before (c ∷ after)
+      ≡ judged is_extended (get_or steps (state * 32 + kind) 0 / 32)
+  judged_is is_extended state kind c before after knows is =
+      cuts_is is_extended c before after
+      ∙ (λ i. cuts is_extended (is.grapheme i) (is.conjunct i) (is.pictographic i) (knows.seen i))
+      ∙ same_means _ _
+          (at_both
+            (λ is_extended.
+              same
+                (cuts is_extended (get_or grapheme_of kind 0) (get_or conjunct_of kind 0)
+                  (eqb (get_or pictographic_of kind 0) 1) (of_bits (get_or views state 0)))
+                (judged is_extended (get_or steps (state * 32 + kind) 0 / 32)))
+            (grind_qf only (step_at state kind knows.small is.small)) is_extended)
+
+-- ---- What the text before doesn't matter for
+
+-- The state after this kind of character is the same from every state, unless the table says 255.
+abbrev pub is_settled : (steps settled : List ℕ) (kind : ℕ) → Bool
+is_settled steps settled kind =
+    eqb (get_or settled kind 0) 255
+      || all_below states λ state. eqb (get_or steps (state * 32 + kind) 0 % 32) (get_or settled kind 0)
+
+-- The verdict between these two kinds is the same from every state, unless the table says 7.
+abbrev pub is_pair : (steps pairs : List ℕ) (one two : ℕ) → Bool
+is_pair steps pairs one two =
+    eqb (get_or pairs (one * 32 + two) 0) 7
+      || all_below states λ state.
+        eqb (get_or steps (get_or steps (state * 32 + one) 0 % 32 * 32 + two) 0 / 32) (get_or pairs (one * 32 + two) 0)
+
+abbrev pub are_settled : (steps settled : List ℕ) → Bool
+are_settled steps settled = all_below kinds (is_settled steps settled)
+
+abbrev pub are_pairs : (steps pairs : List ℕ) → Bool
+are_pairs steps pairs = all_below kinds λ one. all_below kinds (is_pair steps pairs one)
+
+pub settled_is : (steps settled : List ℕ) (state kind : ℕ) → are_settled steps settled ≡ true → kind < kinds →
+    state < states → get_or settled kind 0 ≢ 255 → get_or steps (state * 32 + kind) 0 % 32 ≡ get_or settled kind 0
+settled_is steps settled state kind all small low isn't =
+    let here = at_each kinds (is_settled steps settled) all kind small in
+    let each : all_below states (λ state. eqb (get_or steps (state * 32 + kind) 0 % 32) (get_or settled kind 0)) ≡ true
+      = grind_qf only (here, eqb-eq-true_iff (get_or settled kind 0) 255, isn't) in
+    (eqb-eq-true_iff _ _).0 (at_each states (λ state. eqb (get_or steps (state * 32 + kind) 0 % 32) (get_or settled kind 0)) each state low)
+
+pub pair_is : (steps pairs : List ℕ) (state one two : ℕ) → are_pairs steps pairs ≡ true → one < kinds → two < kinds →
+    state < states → get_or pairs (one * 32 + two) 0 ≢ 7 →
+    get_or steps (get_or steps (state * 32 + one) 0 % 32 * 32 + two) 0 / 32 ≡ get_or pairs (one * 32 + two) 0
+pair_is steps pairs state one two all small also low isn't =
+    let here =
+      at_each kinds (is_pair steps pairs one) (at_each kinds (λ one. all_below kinds (is_pair steps pairs one)) all one small)
+        two also in
+    let holds : ℕ → Bool = λ state.
+      eqb (get_or steps (get_or steps (state * 32 + one) 0 % 32 * 32 + two) 0 / 32) (get_or pairs (one * 32 + two) 0) in
+    let each : all_below states holds ≡ true =
+      grind_qf only (here, eqb-eq-true_iff (get_or pairs (one * 32 + two) 0) 7, isn't) in
+    (eqb-eq-true_iff _ _).0 (at_each states holds each state low)

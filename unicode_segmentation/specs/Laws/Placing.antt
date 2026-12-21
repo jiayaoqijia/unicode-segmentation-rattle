@@ -1,0 +1,295 @@
+-- Copyright 2026 The unicode-segmentation-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- A text in three parts, as characters and as bytes.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Characters use characters_back, has_its_characters
+from Rattle.core.specs.Lemmas.Text.Str use test_append, test_cut, test_in, test_out
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_length
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Str use IsBoundary, IsRange, between, is_utf8
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsFirst, IsScalar, IsUtf8, encode, encode_all
+from Rattle.unicode_segmentation.specs use joined, any, has_alphanumeric, is_alphanumeric, numbered, pieces
+from Rattle.unicode_segmentation.specs.Cutting use Knows, NoCut, Placed, Runs, breaks, cut, left, marks, pushed
+from Rattle.unicode_segmentation.specs.Laws.Cutting use
+    any-append, cut-all, cut-append, encode-append, first_piece, joined-cut, numbered-append,
+    one_piece, pushed-append
+from native.List use drop, length, length-append, lengths, take, take-append-drop
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], append-nil, append_assoc, map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+use Rattle.core.specs.Lemmas.Text.Str as cutting
+
+pub take_there : (a b : List ℕ) → take (length a) (a ++ b) ≡ a
+take_there [] _ = refl
+take_there (x ∷ a) b = ap (λ it. x ∷ it) (take_there a b)
+
+pub drop_there : (a b : List ℕ) → drop (length a) (a ++ b) ≡ b
+drop_there [] _ = refl
+drop_there (_ ∷ a) b = drop_there a b
+
+shorter : (n m : ℕ) (list : List ℕ) → n ≤ m → take n (take m list) ≡ take n list
+shorter zero _ _ _ = refl
+shorter (suc _) zero _ less = absurd (omega only less)
+shorter (suc _) (suc _) [] _ = refl
+shorter (suc n) (suc m) (x ∷ list) less = ap (λ it. x ∷ it) (shorter n m list (omega only less))
+
+pub scalars-append : (xs ys : List ℕ) → AreScalars xs → AreScalars ys → AreScalars (xs ++ ys)
+scalars-append [] _ _ are = are
+scalars-append (_ ∷ xs) ys (is, are) also = (is, scalars-append xs ys are also)
+
+pub scalars-front : (xs ys : List ℕ) → AreScalars (xs ++ ys) → AreScalars xs
+scalars-front [] _ _ = tt
+scalars-front (_ ∷ xs) ys (is, are) = (is, scalars-front xs ys are)
+
+pub scalars-back : (xs ys : List ℕ) → AreScalars (xs ++ ys) → AreScalars ys
+scalars-back [] _ are = are
+scalars-back (_ ∷ xs) ys (_, are) = scalars-back xs ys are
+
+pub placed_in : (text : List ℕ) (start end : ℕ) → IsUtf8 text → IsRange text start end →
+    Placed text start end (characters_of (take start text)) (characters_of (between text start end))
+      (characters_of (drop end text))
+placed_in text start end good range =
+    let cut_end = test_cut end text (test_in good) range.2 in
+    let in_front = cutting.boundary_in_front text start end range in
+    let cut_start = test_cut start (take end text) cut_end.0 in_front in
+    let same : take start (take end text) ≡ take start text = shorter start end text range.0 in
+    let front = has_its_characters (take start text) (test_out _ (ap is_utf8 (sym same) ∙ cut_start.0)) in
+    let part = has_its_characters (between text start end) (test_out _ cut_start.1) in
+    let back = has_its_characters (drop end text) (test_out _ cut_end.1) in
+    let whole : text ≡ take start text ++ (between text start end ++ drop end text) =
+      sym (take-append-drop end text)
+      ∙ ap (λ it. it ++ drop end text) (sym (take-append-drop start (take end text)))
+      ∙ ap (λ it. (it ++ between text start end) ++ drop end text) same
+      ∙ append_assoc (take start text) (between text start end) (drop end text) in
+    record {
+      scalars = scalars-append _ _ front.0 (scalars-append _ _ part.0 back.0);
+      start_is = grind only (lengths, range.0, range.2.0) ∙ ap length front.1;
+      end_is = grind only (lengths, range.0, range.2.0) ∙ ap (λ it. start + length it) part.1;
+      text_is = whole ∙ (λ i. front.1 i ++ (part.1 i ++ back.1 i));
+    }
+
+mod _ (text : List ℕ) (start end : ℕ) (front part back : List ℕ) (placed : Placed text start end front part back) where
+  pub take_is : take start text ≡ encode_all front
+  take_is = (λ i. take (placed.start_is i) (placed.text_is i)) ∙ take_there (encode_all front) (encode_all part ++ encode_all back)
+
+  pub from_start : drop start text ≡ encode_all (part ++ back)
+  from_start =
+      (λ i. drop (placed.start_is i) (placed.text_is i)) ∙ drop_there (encode_all front) (encode_all part ++ encode_all back) ∙ sym (encode-append part back)
+
+  text_as : text ≡ (encode_all front ++ encode_all part) ++ encode_all back
+  text_as = placed.text_is ∙ sym (append_assoc (encode_all front) (encode_all part) (encode_all back))
+
+  end_as : end ≡ length (encode_all front ++ encode_all part)
+  end_as = placed.end_is ∙ ap (λ it. it + length (encode_all part)) placed.start_is
+      ∙ sym (length-append (encode_all front) (encode_all part))
+
+  pub up_to_end : take end text ≡ encode_all front ++ encode_all part
+  up_to_end = (λ i. take (end_as i) (text_as i)) ∙ take_there (encode_all front ++ encode_all part) (encode_all back)
+
+  pub between_is : between text start end ≡ encode_all part
+  between_is = (λ i. drop (placed.start_is i) (up_to_end i)) ∙ drop_there (encode_all front) (encode_all part)
+
+  pub drop_is : drop end text ≡ encode_all back
+  drop_is = (λ i. drop (end_as i) (text_as i)) ∙ drop_there (encode_all front ++ encode_all part) (encode_all back)
+
+  pub front_scalars : AreScalars front
+  front_scalars = scalars-front front (part ++ back) placed.scalars
+
+  pub later_scalars : AreScalars (part ++ back)
+  later_scalars = scalars-back front (part ++ back) placed.scalars
+
+  pub part_scalars : AreScalars part
+  part_scalars = scalars-front part back later_scalars
+
+  pub back_scalars : AreScalars back
+  back_scalars = scalars-back part back later_scalars
+
+  pub front_is : characters_of (take start text) ≡ front
+  front_is = ap characters_of take_is ∙ characters_back front front_scalars
+
+  pub part_is : characters_of (between text start end) ≡ part
+  part_is = ap characters_of between_is ∙ characters_back part part_scalars
+
+  pub back_is : characters_of (drop end text) ≡ back
+  back_is = ap characters_of drop_is ∙ characters_back back back_scalars
+
+  good : (cs : List ℕ) → AreScalars cs → is_utf8 (encode_all cs) ≡ true
+  good cs are = test_in (cs, are, refl)
+
+  pub is_range : IsRange text start end
+  is_range =
+      (omega only placed.end_is,
+      subst (λ it. IsBoundary text it) (sym placed.start_is)
+        (subst (λ it. IsBoundary it (length (encode_all front))) (sym placed.text_is)
+          (cutting.between (encode_all front) (encode_all part ++ encode_all back)
+            (test_append (encode_all part) (encode_all back) (good part part_scalars) (good back back_scalars)))),
+      subst (λ it. IsBoundary text it) (sym end_as)
+        (subst (λ it. IsBoundary it (length (encode_all front ++ encode_all part))) (sym text_as)
+          (cutting.between (encode_all front ++ encode_all part) (encode_all back) (good back back_scalars))))
+
+  pub left_is : (rules : ℕ) (is_extended : Bool) →
+      left rules is_extended text start end
+      ≡ numbered start (map encode_all (cut (breaks rules is_extended) (pushed front []) part back))
+  unfolding left
+  left_is rules is_extended =
+      λ i. numbered start (map encode_all (cut (breaks rules is_extended) (pushed (front_is i) []) (part_is i) (back_is i)))
+
+-- The part is split where some of its characters end.
+pub placed_later : (text : List ℕ) (start end : ℕ) (front one two back : List ℕ) →
+    Placed text start end front (one ++ two) back →
+    Placed text (start + length (encode_all one)) end (front ++ one) two back
+placed_later text start end front one two back placed = record {
+  scalars = subst AreScalars (ap (λ it. front ++ it) (append_assoc one two back) ∙ sym (append_assoc front one (two ++ back))) placed.scalars;
+  start_is =
+    ap (λ it. it + length (encode_all one)) placed.start_is
+    ∙ sym (ap length (encode-append front one) ∙ length-append (encode_all front) (encode_all one));
+  end_is =
+    placed.end_is ∙ ap (λ it. start + length it) (encode-append one two)
+    ∙ grind only (length-append (encode_all one) (encode_all two));
+  text_is =
+    placed.text_is
+    ∙ ap (λ it. encode_all front ++ (it ++ encode_all back)) (encode-append one two)
+    ∙ ap (λ it. encode_all front ++ it) (append_assoc (encode_all one) (encode_all two) (encode_all back))
+    ∙ sym (append_assoc (encode_all front) (encode_all one) (encode_all two ++ encode_all back))
+    ∙ ap (λ it. it ++ (encode_all two ++ encode_all back)) (sym (encode-append front one));
+}
+
+pub placed_sooner : (text : List ℕ) (start end : ℕ) (front one two back : List ℕ) →
+    Placed text start end front (one ++ two) back →
+    Placed text start (start + length (encode_all one)) front one (two ++ back)
+placed_sooner text start end front one two back placed = record {
+  scalars = subst AreScalars (ap (λ it. front ++ it) (append_assoc one two back)) placed.scalars;
+  start_is = placed.start_is;
+  end_is = refl;
+  text_is =
+    placed.text_is
+    ∙ ap (λ it. encode_all front ++ (it ++ encode_all back)) (encode-append one two)
+    ∙ ap (λ it. encode_all front ++ it) (append_assoc (encode_all one) (encode_all two) (encode_all back))
+    ∙ ap (λ it. encode_all front ++ (encode_all one ++ it)) (sym (encode-append two back));
+}
+
+pub marked_as : (piece : List ℕ) → AreScalars piece → any is_alphanumeric piece ≡ has_alphanumeric (encode_all piece)
+unfolding has_alphanumeric
+marked_as piece are = ap (any is_alphanumeric) (sym (characters_back piece are))
+
+-- ---- A piece from the front
+
+pub record TakesFirst (rules : ℕ) (is_extended : Bool) (text : List ℕ) (start end position state : ℕ) (marked : Bool)
+    (rest : List ℕ) : Type 0 where
+  pub range : IsRange text position end
+  pub sooner : IsRange text start position
+  pub more : start < position
+  pub rest_is : drop position text ≡ rest
+  pub gives : left rules is_extended text start end
+    ≡ (start, between text start position) ∷ left rules is_extended text position end
+  pub knows : Knows rules state (pushed (characters_of (take position text)) [])
+  pub marked_is : 0 < rules → marked ≡ has_alphanumeric (between text start position)
+
+any-same : (is other : ℕ → Bool) (xs : List ℕ) → ((c : ℕ) → is c ≡ other c) → any is xs ≡ any other xs
+any-same _ _ [] _ = refl
+any-same is other (c ∷ xs) same = λ i. same c i || any-same is other xs same i
+
+marks_is : (rules c : ℕ) → 0 < rules → marks rules c ≡ is_alphanumeric c
+marks_is zero _ some = absurd (omega only some)
+marks_is (suc _) _ _ = refl
+
+pub takes_first : (rules : ℕ) (is_extended : Bool) (text : List ℕ) (start end : ℕ) (front : List ℕ) (c : ℕ)
+    (part back : List ℕ) (state : ℕ) (marked : Bool) (rest : List ℕ) →
+    Placed text start end front (c ∷ part) back →
+    Runs rules is_extended (c ∷ pushed front []) part back (marks rules c) rest state marked →
+    TakesFirst rules is_extended text start end (length text - length rest) state marked rest
+takes_first rules is_extended text start end front c part back state marked rest placed runs =
+    let whole = subst (λ it. Placed text start end front (c ∷ it) back) runs.way.splits placed in
+    let later = placed_later text start end front (c ∷ runs.way.passed) runs.way.others back whole in
+    let sooner = placed_sooner text start end front (c ∷ runs.way.passed) runs.way.others back whole in
+    let position = start + length (encode_all (c ∷ runs.way.passed)) in
+    let remains = from_start text position end (front ++ c ∷ runs.way.passed) runs.way.others back later ∙ sym runs.way.rest_is in
+    let within = (is_range text position end (front ++ c ∷ runs.way.passed) runs.way.others back later).1.0 in
+    let at : position ≡ length text - length rest = grind only (lengths, ap length remains, within) in
+    let before = pushed-append front (c ∷ runs.way.passed) [] in
+    let piece = between_is text start position front (c ∷ runs.way.passed) (runs.way.others ++ back) sooner in
+    subst (λ it. TakesFirst rules is_extended text start end it state marked rest) at (record {
+      range = is_range text position end (front ++ c ∷ runs.way.passed) runs.way.others back later;
+      sooner = is_range text start position front (c ∷ runs.way.passed) (runs.way.others ++ back) sooner;
+      more =
+        grind only (length-append (encode c) (encode_all runs.way.passed), (encode_length c).0);
+      rest_is = remains;
+      gives =
+        left_is text start end front (c ∷ part) back placed rules is_extended
+        ∙ ap (λ it. numbered start (map encode_all (cut (breaks rules is_extended) (pushed front []) (c ∷ it) back)))
+            runs.way.splits
+        ∙ ap (λ it. numbered start (map encode_all it))
+            (first_piece (breaks rules is_extended) (pushed front []) c runs.way.passed runs.way.others back runs.way.no_cut runs.stops)
+        ∙ ap (λ it. (start, it) ∷ numbered position (map encode_all
+              (cut (breaks rules is_extended) (pushed (c ∷ runs.way.passed) (pushed front [])) runs.way.others back))) (sym piece)
+        ∙ ap (λ it. (start, between text start position)
+              ∷ numbered position (map encode_all (cut (breaks rules is_extended) it runs.way.others back))) (sym before)
+        ∙ ap (λ it. (start, between text start position) ∷ it)
+            (sym (left_is text position end (front ++ c ∷ runs.way.passed) runs.way.others back later rules is_extended));
+      knows =
+        subst (Knows rules state)
+          (sym before ∙ ap (λ it. pushed it []) (sym (front_is text position end (front ++ c ∷ runs.way.passed) runs.way.others back later)))
+          runs.way.knows;
+      marked_is = λ some.
+        runs.way.marked_is ∙ any-same (marks rules) is_alphanumeric (c ∷ runs.way.passed) (λ d. marks_is rules d some)
+        ∙ marked_as (c ∷ runs.way.passed)
+            (part_scalars text start position front (c ∷ runs.way.passed) (runs.way.others ++ back) sooner)
+        ∙ ap has_alphanumeric (sym piece);
+    })
+
+-- ---- A piece from the back
+
+-- What going back from a place to the nearest cut gives: `position` is that cut, or the part's start.
+pub record TakesLast (rules : ℕ) (is_extended : Bool) (text : List ℕ) (start end position : ℕ) (marked : Bool) :
+    Type 0 where
+  pub range : IsRange text start position
+  pub later : IsRange text position end
+  pub more : position < end
+  pub gives : left rules is_extended text start end
+    ≡ left rules is_extended text start position ++ [ (position, between text position end) ]
+  pub marked_is : 0 < rules → marked ≡ has_alphanumeric (between text position end)
+
+pub takes_last : (rules : ℕ) (is_extended : Bool) (text : List ℕ) (start end : ℕ) (front others : List ℕ) (c : ℕ)
+    (passed back : List ℕ) (marked : Bool) →
+    Placed text start end front (others ++ c ∷ passed) back →
+    NoCut (breaks rules is_extended) (c ∷ pushed others (pushed front [])) passed back →
+    (others ≡ []) ⊎ (breaks rules is_extended (pushed others (pushed front [])) (c ∷ passed ++ back) ≡ true) →
+    marked ≡ any (marks rules) (c ∷ passed) →
+    TakesLast rules is_extended text start end (start + length (encode_all others)) marked
+takes_last rules is_extended text start end front others c passed back marked placed no_cut stops marked_is =
+    let later = placed_later text start end front others (c ∷ passed) back placed in
+    let sooner = placed_sooner text start end front others (c ∷ passed) back placed in
+    let position = start + length (encode_all others) in
+    let piece = between_is text position end (front ++ others) (c ∷ passed) back later in
+    let cuts = breaks rules is_extended in
+    record {
+      range = is_range text start position front others (c ∷ passed ++ back) sooner;
+      later = is_range text position end (front ++ others) (c ∷ passed) back later;
+      more =
+        grind only (later.end_is, length-append (encode c) (encode_all passed), (encode_length c).0);
+      gives =
+        left_is text start end front (others ++ c ∷ passed) back placed rules is_extended
+        ∙ ap (λ it. numbered start (map encode_all it))
+            (cut-append cuts (pushed front []) others (c ∷ passed) back stops
+              ∙ ap (λ it. cut cuts (pushed front []) others (c ∷ passed ++ back) ++ it)
+                  (one_piece cuts (pushed others (pushed front [])) c passed back no_cut))
+        ∙ ap (numbered start) (map-append (cut cuts (pushed front []) others (c ∷ passed ++ back)) [ c ∷ passed ])
+        ∙ numbered-append start (map encode_all (cut cuts (pushed front []) others (c ∷ passed ++ back)))
+            (encode_all (c ∷ passed))
+        ∙ ap (λ it. numbered start (map encode_all (cut cuts (pushed front []) others (c ∷ passed ++ back)))
+              ++ [ (start + length it, encode_all (c ∷ passed)) ])
+            (joined-cut cuts (pushed front []) others (c ∷ passed ++ back))
+        ∙ (λ i. sym (left_is text start position front others (c ∷ passed ++ back) sooner rules is_extended) i
+              ++ [ (position, sym piece i) ]);
+      marked_is = λ some.
+        marked_is ∙ any-same (marks rules) is_alphanumeric (c ∷ passed) (λ d. marks_is rules d some)
+        ∙ marked_as (c ∷ passed) (part_scalars text position end (front ++ others) (c ∷ passed) back later)
+        ∙ ap has_alphanumeric (sym piece);
+    }
+  where
+    map-append : (xs ys : List (List ℕ)) → map encode_all (xs ++ ys) ≡ map encode_all xs ++ map encode_all ys
+    map-append [] _ = refl
+    map-append (x ∷ xs) ys = ap (λ it. encode_all x ∷ it) (map-append xs ys)

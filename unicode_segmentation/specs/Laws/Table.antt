@@ -1,0 +1,222 @@
+-- Copyright 2026 The unicode-segmentation-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- A walk over a packed table, which says that it has what a list of ranges has. A table has 64 rows for each block, and
+-- an index with the number of the block for each 64 characters. The walk looks at each character of a block, but not of
+-- the blocks that have one row throughout: there, a single range or a single gap has to have all 64.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.unicode_segmentation.specs use value_in
+from Rattle.unicode_segmentation.specs.Laws.Trees use IsTreeOf, Range, Tree, even_is, find_in, is_even, tree_finds
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_or, length, lengths, take
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The code's table has eight rows in each number, the first in its lowest byte.
+abbrev pub unpacked : (words : List ℕ) → List ℕ
+unpacked [] = []
+unpacked (n ∷ words) =
+    n % 256 ∷ n / 2 ^ 8 % 256 ∷ n / 2 ^ 16 % 256 ∷ n / 2 ^ 24 % 256 ∷ n / 2 ^ 32 % 256 ∷ n / 2 ^ 40 % 256
+      ∷ n / 2 ^ 48 % 256 ∷ n / 2 ^ 56 % 256 ∷ unpacked words
+
+pub unpacked_at : (words : List ℕ) (i : ℕ) →
+    get_or (unpacked words) i 0 ≡ get_or words (i / 8) 0 / 2 ^ (8 * (i % 8)) % 256
+unpacked_at [] _ = grind
+unpacked_at (_ ∷ _) zero = grind
+unpacked_at (_ ∷ _) (suc zero) = refl
+unpacked_at (_ ∷ _) (suc (suc zero)) = refl
+unpacked_at (_ ∷ _) (suc (suc (suc zero))) = refl
+unpacked_at (_ ∷ _) (suc (suc (suc (suc zero)))) = refl
+unpacked_at (_ ∷ _) (suc (suc (suc (suc (suc zero))))) = refl
+unpacked_at (_ ∷ _) (suc (suc (suc (suc (suc (suc zero)))))) = refl
+unpacked_at (_ ∷ _) (suc (suc (suc (suc (suc (suc (suc zero))))))) = refl
+unpacked_at (n ∷ words) (suc (suc (suc (suc (suc (suc (suc (suc i)))))))) =
+    let at = suc (suc (suc (suc (suc (suc (suc (suc i))))))) in
+    let word : at / 8 ≡ suc (i / 8) = omega in
+    let part : at % 8 ≡ i % 8 = omega in
+    unpacked_at words i
+    ∙ sym (ap (λ it. get_or (n ∷ words) it 0 / 2 ^ (8 * (at % 8)) % 256) word
+        ∙ ap (λ it. get_or words (i / 8) 0 / 2 ^ (8 * it) % 256) part)
+
+abbrev pub row_in : (index rows : List ℕ) (block place : ℕ) → ℕ
+row_in index rows block place = get_or rows (get_or index block 0 * 64 + place) 0
+
+-- The index is for the characters below 0x40000, and then for those from 0xE0000 on and below 0xE1000.
+abbrev pub row_of : (index rows : List ℕ) (c : ℕ) → ℕ
+row_of index rows c =
+    cond (ltb c 0x40000) (row_in index rows (c / 64) (c % 64))
+      (cond (leb 0xE0000 c && ltb c 0xE1000) (row_in index rows (4096 + (c - 0xE0000) / 64) (c % 64)) 0)
+
+-- Blocks 2 and on have these rows throughout.
+abbrev pub all_are : (row : ℕ) → List ℕ → Bool
+all_are _ [] = true
+all_are row (it ∷ rest) = eqb it row && all_are row rest
+
+abbrev pub are_even : (evens rows : List ℕ) → Bool
+are_even [] _ = true
+are_even (row ∷ evens) rows =
+    eqb (length (take 64 rows)) 64 && all_are row (take 64 rows) && are_even evens (drop 64 rows)
+
+mod _ (shows : (row : ℕ) → ℕ) (tree : Tree Range) where
+  abbrev pub are_rows : (from : ℕ) → List ℕ → Bool
+  are_rows _ [] = true
+  are_rows from (row ∷ rest) = eqb (shows row) (find_in tree from) && are_rows (suc from) rest
+
+  abbrev pub walk : (evens rows : List ℕ) (from : ℕ) (index : List ℕ) → Bool
+  walk _ _ _ [] = true
+  walk evens rows from (t ∷ index) =
+      cond (leb 2 t && ltb t (2 + length evens)) (is_even from (from + 63) (shows (get_or evens (t - 2) 0)) tree)
+          (fine (take 64 (drop (t * 64) rows)))
+        && walk evens rows (from + 64) index
+    where
+      fine : List ℕ → Bool
+      fine block = eqb (length block) 64 && are_rows from block
+
+or_drop : (n : ℕ) (list : List ℕ) (i : ℕ) → get_or (drop n list) i 0 ≡ get_or list (n + i) 0
+or_drop zero list i = ap (λ it. get_or list it 0) omega
+or_drop (suc n) [] i = refl
+or_drop (suc n) (x ∷ list) i =
+    or_drop n list i ∙ ap (λ it. get_or (x ∷ list) it 0) {x = suc (n + i)} {y = suc n + i} omega
+
+or_take : (n : ℕ) (list : List ℕ) (i : ℕ) → i < n → get_or (take n list) i 0 ≡ get_or list i 0
+or_take zero _ _ less = absurd (omega less)
+or_take (suc n) [] _ _ = refl
+or_take (suc n) (x ∷ list) zero _ = refl
+or_take (suc n) (x ∷ list) (suc i) less = or_take n list i (omega less)
+
+in_block : (rows : List ℕ) (start i : ℕ) → i < 64 → get_or (take 64 (drop start rows)) i 0 ≡ get_or rows (start + i) 0
+in_block rows start i less = or_take 64 (drop start rows) i less ∙ or_drop start rows i
+
+all_at : (row : ℕ) (list : List ℕ) (i : ℕ) → all_are row list ≡ true → i < length list → get_or list i 0 ≡ row
+all_at _ [] _ _ less = absurd (omega less)
+all_at _ (_ ∷ _) zero are _ = grind only are
+all_at row (_ ∷ list) (suc i) are less = all_at row list i (grind_qf only are) (omega less)
+
+even_at : (evens rows : List ℕ) (k i : ℕ) → are_even evens rows ≡ true → k < length evens → i < 64 →
+    get_or rows (k * 64 + i) 0 ≡ get_or evens k 0
+even_at [] _ _ _ _ less _ = absurd (omega less)
+even_at (row ∷ evens) rows zero i are _ less =
+    let size : length (take 64 rows) ≡ 64 = grind only are in
+    ap (λ it. get_or rows it 0) omega ∙ sym (or_take 64 rows i less)
+    ∙ all_at row (take 64 rows) i (grind_qf only are) (omega only (size, less))
+even_at (row ∷ evens) rows (suc k) i are within less =
+    ap (λ it. get_or rows it 0) {x = suc k * 64 + i} {y = 64 + (k * 64 + i)} omega
+    ∙ sym (or_drop 64 rows (k * 64 + i))
+    ∙ even_at evens (drop 64 rows) k i (grind_qf only are) (omega only within) less
+
+mod _ (shows : (row : ℕ) → ℕ) (tree : Tree Range) where
+  rows_at : (from : ℕ) (block : List ℕ) (i : ℕ) → are_rows shows tree from block ≡ true → i < length block →
+      shows (get_or block i 0) ≡ find_in tree (from + i)
+  rows_at _ [] _ _ less = absurd (omega less)
+  rows_at from (row ∷ block) zero are _ =
+      let here : shows row ≡ find_in tree from = grind only are in
+      here ∙ ap (find_in tree) omega
+  rows_at from (row ∷ block) (suc i) are less =
+      rows_at (suc from) block i (grind_qf only are) (omega only less)
+      ∙ ap (find_in tree) {x = suc from + i} {y = from + suc i} omega
+
+  walk_at : (evens rows : List ℕ) → are_even evens (drop 128 rows) ≡ true →
+      (from : ℕ) (index : List ℕ) (i j : ℕ) → walk shows tree evens rows from index ≡ true → i < length index → j < 64 →
+      shows (get_or rows (get_or index i 0 * 64 + j) 0) ≡ find_in tree (from + i * 64 + j)
+  walk_at _ _ _ _ [] _ _ _ less _ = absurd (omega less)
+  walk_at evens rows even from (t ∷ index) (suc i) j fine less inside =
+      walk_at evens rows even (from + 64) index i j (grind_qf only fine) (omega only less) inside
+      ∙ ap (find_in tree) {x = from + 64 + i * 64 + j} {y = from + suc i * 64 + j} omega
+  walk_at evens rows even from (t ∷ index) zero j fine _ inside = go (leb 2 t && ltb t (2 + length evens)) refl
+    where
+      go : (b : Bool) → leb 2 t && ltb t (2 + length evens) ≡ b →
+          shows (get_or rows (t * 64 + j) 0) ≡ find_in tree (from + zero * 64 + j)
+      go true is =
+          let is_the_same : is_even from (from + 63) (shows (get_or evens (t - 2) 0)) tree ≡ true
+            = grind_qf only (fine, is) in
+          let low : 2 ≤ t = grind only is in
+          let high : t < 2 + length evens = grind only is in
+          let there : get_or rows (t * 64 + j) 0 ≡ get_or evens (t - 2) 0 =
+            ap (λ it. get_or rows it 0) {y = 128 + ((t - 2) * 64 + j)} (omega only low)
+            ∙ sym (or_drop 128 rows ((t - 2) * 64 + j))
+            ∙ even_at evens (drop 128 rows) (t - 2) j even (omega only (low, high)) inside in
+          ap shows there
+          ∙ sym (even_is tree from (from + 63) (shows (get_or evens (t - 2) 0)) (from + zero * 64 + j) is_the_same
+              omega (omega only inside))
+      go false isn't =
+          let here : eqb (length (take 64 (drop (t * 64) rows))) 64
+                && are_rows shows tree from (take 64 (drop (t * 64) rows)) ≡ true
+            = grind_qf only (fine, isn't) in
+          let size : length (take 64 (drop (t * 64) rows)) ≡ 64 = grind only here in
+          ap shows (sym (in_block rows (t * 64) j inside))
+          ∙ rows_at from (take 64 (drop (t * 64) rows)) j (grind_qf only here) (omega only (size, inside))
+          ∙ ap (find_in tree) {x = from + j} {y = from + zero * 64 + j} omega
+
+pub row_low : (index rows : List ℕ) (c : ℕ) → c < 0x40000 → row_of index rows c ≡ row_in index rows (c / 64) (c % 64)
+row_low index rows c low = grind only low
+
+pub row_high : (index rows : List ℕ) (c : ℕ) → 0xE0000 ≤ c → c < 0xE1000 →
+    row_of index rows c ≡ row_in index rows (4096 + (c - 0xE0000) / 64) (c % 64)
+row_high index rows c low high = grind only (low, high)
+
+pub row_none : (index rows : List ℕ) (c : ℕ) → 0x40000 ≤ c → (c < 0xE0000) ⊎ (0xE1000 ≤ c) → row_of index rows c ≡ 0
+row_none index rows c low sides = grind only (low, sides)
+
+-- What the checks of one property come to.
+pub record Fits (shows : ℕ → ℕ) (tree : Tree Range) (ranges : List Range) (evens index rows : List ℕ) : Type 0 where
+  pub tree_is : IsTreeOf tree ranges
+  pub walked : walk shows tree evens rows 0 (take 4096 index) ≡ true
+  pub walked_high : walk shows tree evens rows 0xE0000 (drop 4096 index) ≡ true
+  pub nothing : shows 0 ≡ 0
+  pub between : is_even 0x40000 0xDFFFF 0 tree ≡ true
+  pub beyond : is_even 0xE1000 0x10FFFF 0 tree ≡ true
+
+pub shown_is : (shows : ℕ → ℕ) (tree : Tree Range) (ranges : List Range) (evens index rows : List ℕ) →
+    Fits shows tree ranges evens index rows → are_even evens (drop 128 rows) ≡ true → length index ≡ 4160 →
+    (c : ℕ) → c < 0x110000 → shows (row_of index rows c) ≡ value_in ranges c
+shown_is shows tree ranges evens index rows fits even size c fine =
+    go (ltb c 0x40000) (leb 0xE0000 c && ltb c 0xE1000) refl refl ∙ tree_finds tree ranges fits.tree_is c
+  where
+    go : (b1 b2 : Bool) → ltb c 0x40000 ≡ b1 → leb 0xE0000 c && ltb c 0xE1000 ≡ b2 →
+        shows (cond b1 (row_in index rows (c / 64) (c % 64))
+            (cond b2 (row_in index rows (4096 + (c - 0xE0000) / 64) (c % 64)) 0)) ≡ find_in tree c
+    go true _ is _ =
+        let low : c < 0x40000 = grind only is in
+        ap (λ it. shows (get_or rows (it * 64 + c % 64) 0)) (sym (or_take 4096 index (c / 64) (omega only low)))
+        ∙ walk_at shows tree evens rows even 0 (take 4096 index) (c / 64) (c % 64) fits.walked
+            (grind only (lengths, size, low)) omega
+        ∙ ap (find_in tree) {y = c} omega
+    go false true _ is =
+        let low : 0xE0000 ≤ c = grind only is in
+        let high : c < 0xE1000 = grind only is in
+        ap (λ it. shows (get_or rows (it * 64 + c % 64) 0)) (sym (or_drop 4096 index ((c - 0xE0000) / 64)))
+        ∙ walk_at shows tree evens rows even 0xE0000 (drop 4096 index) ((c - 0xE0000) / 64) (c % 64) fits.walked_high
+            (grind only (lengths, size, low, high)) omega
+        ∙ ap (find_in tree) {y = c} (omega only (low, high))
+    go false false isn't is_not =
+        let low : 0x40000 ≤ c = grind only isn't in
+        let sides : (c < 0xE0000) ⊎ (0xE1000 ≤ c) = grind only is_not in
+        fits.nothing ∙ sym (outside low sides)
+      where
+        outside : 0x40000 ≤ c → (c < 0xE0000) ⊎ (0xE1000 ≤ c) → find_in tree c ≡ 0
+        outside low (inl under) = even_is tree 0x40000 0xDFFFF 0 c fits.between low (omega only under)
+        outside _ (inr over) = even_is tree 0xE1000 0x10FFFF 0 c fits.beyond over (omega only fine)
+
+-- ---- Bounds
+
+abbrev pub all_under : (bound : ℕ) → List ℕ → Bool
+all_under _ [] = true
+all_under bound (it ∷ rest) = ltb it bound && all_under bound rest
+
+pub under_at : (bound : ℕ) (list : List ℕ) (i : ℕ) → all_under bound list ≡ true → i < length list → get_or list i 0 < bound
+under_at _ [] _ _ less = absurd (omega less)
+under_at _ (_ ∷ _) zero under _ = grind only under
+under_at bound (_ ∷ list) (suc i) under less = under_at bound list i (grind_qf only under) (omega less)
+
+abbrev pub kinds_under : (bound : ℕ) → List ℕ → Bool
+kinds_under _ [] = true
+kinds_under bound (row ∷ rest) = ltb (row % 32) bound && kinds_under bound rest
+
+pub kind_at : (bound : ℕ) (list : List ℕ) (i : ℕ) → 0 < bound → kinds_under bound list ≡ true →
+    get_or list i 0 % 32 < bound
+kind_at _ [] _ some _ = some
+kind_at _ (_ ∷ _) zero _ under = grind only under
+kind_at bound (_ ∷ list) (suc i) some under = kind_at bound list i some (grind_qf only under)

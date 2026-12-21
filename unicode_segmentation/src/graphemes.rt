@@ -1,0 +1,135 @@
+// Copyright 2026 The unicode-segmentation-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Iterators over a text's grapheme clusters.
+
+ghost { from Rattle.core.specs.Traits.Iterator use Lifted, YieldsFirstBy, YieldsLastBy };
+ghost { from Rattle.core.specs.Traits.Iterator.Remaining use from_first, from_last };
+ghost { from Rattle.unicode_segmentation.specs use joined, numbered, texts };
+ghost { from Rattle.unicode_segmentation.specs.Cutting use text_of };
+
+use std::marker::Model;
+
+use crate::pieces::Pieces;
+
+/// The grapheme clusters of a text, from [`graphemes`](crate::UnicodeSegmentation::graphemes).
+#[derive(Clone, Drop)]
+pub struct Graphemes<'a> {
+    pieces: Pieces<'a, 0>,
+}
+
+impl<'a> Model for Graphemes<'a> {
+    ghost Value = { List (List ℕ) };
+    ghost Graphemes = { λ pieces. texts pieces };
+}
+
+impl<'a> Graphemes<'a> {
+    #[inline]
+    pub(crate) fn new(text: &'a str, is_extended: bool) -> Graphemes<'a>
+        ensures { result ≡ specs.graphemes is_extended text.now }
+    {
+        Graphemes { pieces: Pieces::new(text, is_extended) }
+    }
+
+    /// The part of the text that is left.
+    #[inline]
+    pub fn as_str(&self) -> &'a str
+        ensures { result.now ≡ joined self.now }
+    {
+        self.pieces.as_str()
+    }
+}
+
+impl<'a> Iterator for Graphemes<'a> {
+    type Item = &'a str;
+
+    ghost next_gives = { Lifted (YieldsFirstBy λ item. item.now) };
+    ghost remaining = { from_first λ item. item.now };
+
+    #[inline]
+    fn next(&mut self) -> Option<&'a str> {
+        match self.pieces.take_first() {
+            Some(piece) => Some(piece.text),
+            None => None,
+        }
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.pieces.size_hint()
+    }
+}
+
+impl<'a> DoubleEndedIterator for Graphemes<'a> {
+    ghost next_back_gives = { Lifted (YieldsLastBy λ item. item.now) };
+    ghost remaining_back = { from_last λ item. item.now };
+
+    #[inline]
+    fn next_back(&mut self) -> Option<&'a str> {
+        match self.pieces.take_last() {
+            Some(piece) => Some(piece.text),
+            None => None,
+        }
+    }
+}
+
+/// The grapheme clusters of a text with their places, from [`grapheme_indices`](crate::UnicodeSegmentation::grapheme_indices).
+#[derive(Clone, Drop)]
+pub struct GraphemeIndices<'a> {
+    pieces: Pieces<'a, 0>,
+}
+
+impl<'a> Model for GraphemeIndices<'a> {
+    ghost Value = { List (ℕ × List ℕ) };
+    ghost GraphemeIndices = { λ pieces. pieces };
+}
+
+impl<'a> GraphemeIndices<'a> {
+    #[inline]
+    pub(crate) fn new(text: &'a str, is_extended: bool) -> GraphemeIndices<'a>
+        ensures { result ≡ numbered 0 (specs.graphemes is_extended text.now) }
+    {
+        GraphemeIndices { pieces: Pieces::new(text, is_extended) }
+    }
+
+    /// The part of the text that is left.
+    #[inline]
+    pub fn as_str(&self) -> &'a str
+        ensures { result.now ≡ text_of self.now }
+    {
+        self.pieces.as_str()
+    }
+}
+
+impl<'a> Iterator for GraphemeIndices<'a> {
+    type Item = (usize, &'a str);
+
+    ghost next_gives = { Lifted (YieldsFirstBy λ item. (item.0, item.1.now)) };
+    ghost remaining = { from_first λ item. (item.0, item.1.now) };
+
+    #[inline]
+    fn next(&mut self) -> Option<(usize, &'a str)> {
+        match self.pieces.take_first() {
+            Some(piece) => Some((piece.start, piece.text)),
+            None => None,
+        }
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.pieces.size_hint()
+    }
+}
+
+impl<'a> DoubleEndedIterator for GraphemeIndices<'a> {
+    ghost next_back_gives = { Lifted (YieldsLastBy λ item. (item.0, item.1.now)) };
+    ghost remaining_back = { from_last λ item. (item.0, item.1.now) };
+
+    #[inline]
+    fn next_back(&mut self) -> Option<(usize, &'a str)> {
+        match self.pieces.take_last() {
+            Some(piece) => Some((piece.start, piece.text)),
+            None => None,
+        }
+    }
+}

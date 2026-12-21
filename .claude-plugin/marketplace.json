@@ -1,0 +1,15 @@
+{
+  "name": "unicode-segmentation-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use unicode-segmentation-rattle, proved text segmentation for Rattle: grapheme clusters, words and sentences by the rules of Unicode Standard Annex 29.",
+  "plugins": [
+    {
+      "name": "unicode-segmentation-rattle",
+      "source": "./",
+      "description": "Use unicode-segmentation-rattle, proved text segmentation for Rattle: grapheme clusters, words and sentences by the rules of Unicode Standard Annex 29."
+    }
+  ]
+}

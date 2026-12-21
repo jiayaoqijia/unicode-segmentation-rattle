@@ -1,0 +1,176 @@
+-- Copyright 2026 The unicode-segmentation-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The words of the contracts of the code's engine, which is one for all three kinds of piece. It holds a part of a text,
+-- and gives pieces from either end of it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Str use IsBoundary, between
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsUtf8, encode_all
+from Rattle.unicode_segmentation.specs use
+    AHLetter, any, grapheme_break, is_alphanumeric, lower_follows, numbered, onto_first, sentence_break, word_break
+from Rattle.unicode_segmentation.specs.Data.Words use Hebrew_Letter, Numeric
+from native.Bool use leb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+use Rattle.unicode_segmentation.specs.Machines.Graphemes as g
+use Rattle.unicode_segmentation.specs.Machines.Sentences as s
+use Rattle.unicode_segmentation.specs.Machines.Words as w
+
+-- The kinds of piece have numbers in the code: 0 for grapheme clusters, 1 for words and 2 for sentences.
+abbrev pub breaks : (rules : ℕ) (is_extended : Bool) → (before after : List ℕ) → Bool
+breaks zero is_extended = grapheme_break is_extended
+breaks (suc zero) _ = word_break
+breaks (suc (suc _)) _ = sentence_break
+
+-- What a state of the machine for that kind says of the text before.
+abbrev pub Knows : (rules state : ℕ) (before : List ℕ) → Type 0
+Knows zero = g.Knows
+Knows (suc zero) = w.Knows
+Knows (suc (suc _)) = s.Knows
+
+-- What a row of the tables says of a character: the low five bits are its kind, and the others tell letters and numbers.
+abbrev pub IsRow : (rules row c : ℕ) → Type 0
+IsRow zero row c = g.IsKind (row % 32) c
+IsRow (suc zero) row c = w.IsKind (row % 32) c × (leb 32 row ≡ is_alphanumeric c)
+IsRow (suc (suc _)) row c = s.IsKind (row % 32) c × (leb 32 row ≡ is_alphanumeric c)
+
+-- Whether there is a break, by a verdict on a place and the characters after the one that comes next.
+abbrev pub judgement : (rules : ℕ) (is_extended : Bool) (verdict : ℕ) (after : List ℕ) → Bool
+judgement zero is_extended verdict _ = g.judged is_extended verdict
+judgement (suc zero) _ verdict after =
+    w.judged verdict (w.then_one_of AHLetter after) (w.then_one_of [ Hebrew_Letter ] after)
+      (w.then_one_of [ Numeric ] after)
+judgement (suc (suc _)) _ verdict after = s.judged verdict (lower_follows after)
+
+abbrev pub IsVerdict : (rules verdict : ℕ) (before : List ℕ) (c : ℕ) → Type 0
+IsVerdict rules verdict before c =
+    (is_extended : Bool) (after : List ℕ) →
+    breaks rules is_extended before (c ∷ after) ≡ judgement rules is_extended verdict after
+
+-- A step from a state, at a character with this row: the low five bits are the next state, and the others a verdict.
+abbrev pub IsStep : (rules state row step : ℕ) → Type 0
+IsStep rules state row step =
+    (before : List ℕ) (c : ℕ) → IsRow rules row c → Knows rules state before →
+    Knows rules (step % 32) (c ∷ before) × IsVerdict rules (step / 32) before c
+
+-- Characters that the code marks. In grapheme clusters it marks none.
+abbrev pub marks : (rules : ℕ) (c : ℕ) → Bool
+marks zero _ = false
+marks (suc _) c = is_alphanumeric c
+
+-- The characters before a place that has `before` and then `passed` in front of it, the nearest first.
+abbrev pub pushed : (passed before : List ℕ) → List ℕ
+pushed [] before = before
+pushed (c ∷ passed) before = pushed passed (c ∷ before)
+
+mod _ (cuts : (before after : List ℕ) → Bool) where
+  -- The pieces of `part`, which has `after` behind it in the text.
+  abbrev pub cut : (before part after : List ℕ) → List (List ℕ)
+  cut _ [] _ = []
+  cut before (c ∷ part) after =
+      cond (cuts (c ∷ before) (part ++ after)) ([ c ] ∷ cut (c ∷ before) part after)
+        (onto_first c (cut (c ∷ before) part after))
+
+  -- None of the places before a character of `passed` cuts.
+  abbrev pub NoCut : (before passed after : List ℕ) → Type 0
+  NoCut _ [] _ = Unit {0}
+  NoCut before (c ∷ passed) after = (cuts before (c ∷ passed ++ after) ≡ false) × NoCut (c ∷ before) passed after
+
+-- What is left of a text from byte `start` to byte `end`, in pieces, each with its place in bytes.
+unfoldable pub left : (rules : ℕ) (is_extended : Bool) (text : List ℕ) (start end : ℕ) → List (ℕ × List ℕ)
+left rules is_extended text start end =
+    numbered start (
+      map encode_all (
+        cut (breaks rules is_extended) (pushed (characters_of (take start text)) []) (characters_of (between text start end))
+          (characters_of (drop end text))))
+
+-- A text in three parts: characters before byte `start`, characters up to byte `end`, and those after it.
+pub record Placed (text : List ℕ) (start end : ℕ) (front part back : List ℕ) : Type 0 where
+  pub scalars : AreScalars (front ++ (part ++ back))
+  pub start_is : start ≡ length (encode_all front)
+  pub end_is : end ≡ start + length (encode_all part)
+  pub text_is : text ≡ encode_all front ++ (encode_all part ++ encode_all back)
+
+-- Running on from a place passed over `passed`, and met no cut on the way.
+pub record PassesOver (rules : ℕ) (is_extended : Bool) (before part after : List ℕ) (marked : Bool) (rest : List ℕ)
+    (state : ℕ) (now_marked : Bool) : Type 0 where
+  pub passed : List ℕ
+  pub others : List ℕ
+  pub splits : part ≡ passed ++ others
+  pub rest_is : rest ≡ encode_all (others ++ after)
+  pub no_cut : NoCut (breaks rules is_extended) before passed (others ++ after)
+  pub knows : Knows rules state (pushed passed before)
+  pub marked_is : now_marked ≡ (marked || any (marks rules) passed)
+
+-- And it stopped at the first cut or at the part's end.
+pub record Runs (rules : ℕ) (is_extended : Bool) (before part after : List ℕ) (marked : Bool) (rest : List ℕ)
+    (state : ℕ) (now_marked : Bool) : Type 0 where
+  pub way : PassesOver rules is_extended before part after marked rest state now_marked
+  pub stops :
+    (way.others ≡ []) ⊎ (breaks rules is_extended (pushed way.passed before) (way.others ++ after) ≡ true)
+
+-- Going back over a part from its end came to a place that has `c` and then `passed` between it and the end, with no cut
+-- in between. What is in front of it is `front`, and what is behind `c` is `later`.
+pub record GoesBack (rules : ℕ) (is_extended : Bool) (text : List ℕ) (start end : ℕ) (front later : List ℕ)
+    (position row : ℕ) (marked : Bool) : Type 0 where
+  pub c : ℕ
+  pub passed : List ℕ
+  pub placed : Placed text start end (characters_of (take start text)) (characters_of front ++ c ∷ passed)
+    (characters_of (drop end text))
+  pub good : IsUtf8 front
+  pub later_is : later ≡ encode_all (passed ++ characters_of (drop end text))
+  pub position_is : position ≡ start + length front
+  pub is_row : IsRow rules row c
+  pub no_cut :
+    NoCut (breaks rules is_extended)
+      (c ∷ pushed (characters_of front) (pushed (characters_of (take start text)) [])) passed
+      (characters_of (drop end text))
+  pub marked_is : marked ≡ any (marks rules) (c ∷ passed)
+
+-- The bytes of some pieces, one after another.
+abbrev pub text_of : List (ℕ × List ℕ) → List ℕ
+text_of [] = []
+text_of (item ∷ rest) = item.1 ++ text_of rest
+
+-- ---- A cursor
+
+-- A place in a text of `len` bytes, for grapheme clusters of one of the two kinds.
+pub record Cursor : Type 0 where
+  pub offset : ℕ
+  pub len : ℕ
+  pub is_extended : Bool
+
+abbrev pub moved : Cursor → (offset : ℕ) → Cursor
+moved cursor offset = record { offset = offset; len = cursor.len; is_extended = cursor.is_extended }
+
+-- The call gives the whole text, and the cursor is between two characters of it, or at one of its ends.
+abbrev pub IsPlace : Cursor → (text : List ℕ) (text_start : ℕ) → Type 0
+IsPlace cursor text text_start = (text_start ≡ 0) × (length text ≡ cursor.len) × IsBoundary text cursor.offset
+
+-- Whether the rules cut at byte `offset`.
+abbrev pub cuts_at : (is_extended : Bool) (text : List ℕ) (offset : ℕ) → Bool
+cuts_at is_extended text offset =
+    grapheme_break is_extended (pushed (characters_of (take offset text)) []) (characters_of (drop offset text))
+
+-- Where the first of some pieces ends, and where the last one starts.
+abbrev pub first_end : List (ℕ × List ℕ) → Option ℕ
+first_end [] = none
+first_end (piece ∷ _) = some (piece.0 + length piece.1)
+
+abbrev pub last_start : List (ℕ × List ℕ) → Option ℕ
+last_start [] = none
+last_start (piece ∷ []) = some piece.0
+last_start (_ ∷ next ∷ rest) = last_start (next ∷ rest)
+
+-- The next break after a place, and the last one before it.
+unfoldable pub next_cut : (is_extended : Bool) (text : List ℕ) (offset : ℕ) → Option ℕ
+next_cut is_extended text offset = first_end (left 0 is_extended text offset (length text))
+
+unfoldable pub previous_cut : (is_extended : Bool) (text : List ℕ) (offset : ℕ) → Option ℕ
+previous_cut is_extended text offset = last_start (left 0 is_extended text 0 offset)

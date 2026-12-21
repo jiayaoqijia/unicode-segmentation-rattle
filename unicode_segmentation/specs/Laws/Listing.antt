@@ -1,0 +1,166 @@
+-- Copyright 2026 The unicode-segmentation-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the iterators give, as lists.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Characters use has_its_characters
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_length
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Str use IsRange, between
+from Rattle.core.specs.Text.Utf8 use IsUtf8, encode, encode_all
+from Rattle.unicode_segmentation.specs use
+    cut_up, grapheme_break, graphemes, joined, numbered, only_with, onto_first, sentence_bounds, sentence_break, texts, word_bounds,
+    word_break
+from Rattle.unicode_segmentation.specs.Cutting use breaks, cut, last_start, left, pushed, text_of
+from Rattle.unicode_segmentation.specs.Laws.Cutting use cut-all, joined-cut
+from Rattle.unicode_segmentation.specs.Laws.Placing use left_is, placed_in
+from Rattle.unicode_segmentation.specs.Laws.Taking use left_text
+from native.List use drop, length, length-append, length-map, lengths, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub texts-numbered : (start : ℕ) (pieces : List (List ℕ)) → texts (numbered start pieces) ≡ pieces
+texts-numbered _ [] = refl
+texts-numbered start (piece ∷ rest) = ap (λ it. piece ∷ it) (texts-numbered (start + length piece) rest)
+
+pub texts-append : (xs ys : List (ℕ × List ℕ)) → texts (xs ++ ys) ≡ texts xs ++ texts ys
+texts-append [] _ = refl
+texts-append (x ∷ xs) ys = ap (λ it. x.1 ∷ it) (texts-append xs ys)
+
+pub joined-texts : (pieces : List (ℕ × List ℕ)) → text_of pieces ≡ joined (texts pieces)
+joined-texts [] = refl
+joined-texts (piece ∷ rest) = ap (λ it. piece.1 ++ it) (joined-texts rest)
+
+pub only_with-append : (keeps : List ℕ → Bool) (xs ys : List (ℕ × List ℕ)) →
+    only_with keeps (xs ++ ys) ≡ only_with keeps xs ++ only_with keeps ys
+only_with-append _ [] _ = refl
+only_with-append keeps (x ∷ xs) ys =
+    ap (λ it. cond (keeps x.1) (x ∷ it) it) (only_with-append keeps xs ys) ∙ go (keeps x.1) (only_with keeps xs)
+  where
+    go : (b : Bool) (rest : List (ℕ × List ℕ)) →
+        cond b (x ∷ (rest ++ only_with keeps ys)) (rest ++ only_with keeps ys) ≡ cond b (x ∷ rest) rest ++ only_with keeps ys
+    go true _ = refl
+    go false _ = refl
+
+take_all : (xs : List ℕ) → take (length xs) xs ≡ xs
+take_all [] = refl
+take_all (x ∷ xs) = ap (λ it. x ∷ it) (take_all xs)
+
+drop_all : (xs : List ℕ) → drop (length xs) xs ≡ []
+drop_all [] = refl
+drop_all (_ ∷ xs) = drop_all xs
+
+-- At the start, all pieces of the text are left.
+pub left_at_first : (rules : ℕ) (is_extended : Bool) (text : List ℕ) →
+    left rules is_extended text 0 (length text) ≡ numbered 0 (cut_up (breaks rules is_extended) text)
+unfolding left
+left_at_first rules is_extended text =
+    (λ i. numbered 0 (map encode_all (cut (breaks rules is_extended) [] (characters_of (take_all text i))
+            (characters_of (drop_all text i)))))
+    ∙ ap (λ it. numbered 0 (map encode_all it)) (cut-all (breaks rules is_extended) [] (characters_of text))
+
+pub graphemes_at_first : (is_extended : Bool) (text : List ℕ) →
+    left 0 is_extended text 0 (length text) ≡ numbered 0 (graphemes is_extended text)
+unfolding graphemes
+graphemes_at_first = left_at_first 0
+
+pub words_at_first : (text : List ℕ) → left 1 true text 0 (length text) ≡ numbered 0 (word_bounds text)
+unfolding word_bounds
+words_at_first = left_at_first 1 true
+
+pub sentences_at_first : (text : List ℕ) → left 2 true text 0 (length text) ≡ numbered 0 (sentence_bounds text)
+unfolding sentence_bounds
+sentences_at_first = left_at_first 2 true
+
+-- ---- How many there are
+
+count_onto : (c : ℕ) (rest : List (List ℕ)) → length (onto_first c rest) ≤ length rest + 1 × 1 ≤ length (onto_first c rest)
+count_onto _ [] = (omega, omega)
+count_onto _ (_ ∷ rest) = (grind only (lengths), grind only (lengths))
+
+count : (cuts : (before after : List ℕ) → Bool) (before part after : List ℕ) →
+    length (cut cuts before part after) ≤ length part × (0 < length part → 1 ≤ length (cut cuts before part after))
+count _ _ [] _ = (omega, λ some. absurd (omega only some))
+count cuts before (c ∷ part) after =
+    go (cuts (c ∷ before) (part ++ after)) (cut cuts (c ∷ before) part after) (count cuts (c ∷ before) part after).0
+  where
+    go : (b : Bool) (rest : List (List ℕ)) → length rest ≤ length part →
+        length (cond b ([ c ] ∷ rest) (onto_first c rest)) ≤ length (c ∷ part)
+        × (0 < length (c ∷ part) → 1 ≤ length (cond b ([ c ] ∷ rest) (onto_first c rest)))
+    go true rest less = (grind only (lengths, less), λ _. grind only (lengths))
+    go false rest less = (grind only (lengths, less, (count_onto c rest).0), λ _. (count_onto c rest).1)
+
+count_numbered : (start : ℕ) (pieces : List (List ℕ)) → length (numbered start pieces) ≡ length pieces
+count_numbered _ [] = refl
+count_numbered start (piece ∷ rest) = ap suc (count_numbered (start + length piece) rest)
+
+bytes : (cs : List ℕ) → length cs ≤ length (encode_all cs)
+bytes [] = omega
+bytes (c ∷ cs) = grind only (lengths, length-append (encode c) (encode_all cs), (encode_length c).0, bytes cs)
+
+-- At most one piece for each byte, and at least one if there is a byte.
+pub left_count : (rules : ℕ) (is_extended : Bool) (text : List ℕ) (start end : ℕ) → IsUtf8 text → IsRange text start end →
+    length (left rules is_extended text start end) ≤ end - start
+    × (start < end → 1 ≤ length (left rules is_extended text start end))
+left_count rules is_extended text start end good range =
+    let front = characters_of (take start text) in
+    let part = characters_of (between text start end) in
+    let back = characters_of (drop end text) in
+    let placed = placed_in text start end good range in
+    let its = cut (breaks rules is_extended) (pushed front []) part back in
+    let same : length (left rules is_extended text start end) ≡ length its =
+      ap length (left_is text start end front part back placed rules is_extended)
+      ∙ count_numbered start (map encode_all its) ∙ length-map its encode_all in
+    let some : 0 < length (encode_all part) → 0 < length part = has_some part in
+    (omega only (same, (count (breaks rules is_extended) (pushed front []) part back).0, bytes part, placed.end_is),
+    λ less. subst (λ it. 1 ≤ it) (sym same) (
+      (count (breaks rules is_extended) (pushed front []) part back).1 (some (omega only (less, placed.end_is)))))
+  where
+    has_some : (cs : List ℕ) → 0 < length (encode_all cs) → 0 < length cs
+    has_some [] none = none
+    has_some (_ ∷ cs) _ = grind only (lengths)
+
+-- ---- The first and the last
+
+numbered_first : (start : ℕ) (pieces : List (List ℕ)) (at : ℕ) (piece : List ℕ) (rest : List (ℕ × List ℕ)) →
+    numbered start pieces ≡ (at, piece) ∷ rest → at ≡ start
+numbered_first _ [] _ _ _ none = absurd (cc only none)
+numbered_first start (_ ∷ _) at piece rest is = sym (cc only is)
+
+-- The first piece that is left ends within the text.
+pub first_within : (rules : ℕ) (is_extended : Bool) (text : List ℕ) (start end : ℕ) → IsUtf8 text →
+    IsRange text start end → (at : ℕ) (piece : List ℕ) (rest : List (ℕ × List ℕ)) →
+    left rules is_extended text start end ≡ (at, piece) ∷ rest → at + length piece ≤ end
+unfolding left
+first_within rules is_extended text start end good range at piece rest is =
+    let from = numbered_first start _ at piece rest is in
+    let whole : between text start end ≡ piece ++ text_of rest =
+      left_text rules is_extended text start end good range ∙ ap text_of is in
+    grind only (from, range.0, range.2.0, lengths, ap length whole, length-append piece (text_of rest))
+
+pub last_start-append : (xs : List (ℕ × List ℕ)) (y : ℕ × List ℕ) → last_start (xs ++ [ y ]) ≡ some y.0
+last_start-append [] _ = refl
+last_start-append (_ ∷ []) _ = refl
+last_start-append (_ ∷ x ∷ xs) y = last_start-append (x ∷ xs) y
+
+-- ---- For the reader: the pieces, one after another, are the text.
+
+joined_back : (cuts : (before after : List ℕ) → Bool) (text : List ℕ) → IsUtf8 text → joined (cut_up cuts text) ≡ text
+joined_back cuts text good =
+    ap (λ it. joined (map encode_all it)) (sym (cut-all cuts [] (characters_of text)))
+    ∙ joined-cut cuts [] (characters_of text) [] ∙ sym (has_its_characters text good).1
+
+pub graphemes_give_the_text : (is_extended : Bool) (text : List ℕ) → IsUtf8 text → joined (graphemes is_extended text) ≡ text
+unfolding graphemes
+graphemes_give_the_text is_extended = joined_back (grapheme_break is_extended)
+
+pub words_give_the_text : (text : List ℕ) → IsUtf8 text → joined (word_bounds text) ≡ text
+unfolding word_bounds
+words_give_the_text = joined_back word_break
+
+pub sentences_give_the_text : (text : List ℕ) → IsUtf8 text → joined (sentence_bounds text) ≡ text
+unfolding sentence_bounds
+sentences_give_the_text = joined_back sentence_break

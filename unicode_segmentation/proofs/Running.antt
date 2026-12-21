@@ -1,0 +1,75 @@
+-- Copyright 2026 The unicode-segmentation-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The run from a place to the next break.
+from RattleGenerated.Prelude use ThisTarget
+mod Running ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Utf8 use IsFirst, Takes, encode_all
+from Rattle.unicode_segmentation.crate.needs use
+    pieces-run-on-init-goal, pieces-run-on-preserved-goal, pieces-run-returns-clause-runs-goal,
+    pieces-run-returns-then-judge-clause-runs-goal
+from Rattle.unicode_segmentation.specs.Cutting use marks
+from Rattle.unicode_segmentation.specs.Laws.Running use at_the_end, goes_on, nowhere_yet, stops_there
+from native.List use length
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What the iterator over the characters gave is the text's first character.
+pub read_first : {old text new later : List ℕ} {it : Option ℕ} {c : ℕ} → old ≡ text → Takes IsFirst old it new →
+    it ≡ some c → later ≡ new → IsFirst text c later
+read_first {old} {text} {new} {later} {it} {c} same took is later_is =
+    let first : IsFirst old c new = subst (λ it. Takes IsFirst old it new) is took in
+    subst (λ it. IsFirst it c later) same (subst (IsFirst old c) (sym later_is) first)
+
+pub pieces-run-on-init {𝓁} : pieces-run-on-init-goal {𝓁}
+pieces-run-on-init g known =
+    (known.requires,
+    λ before part back scalars rest_is after_is knows.
+      nowhere_yet g.RULES known.args.is_extended before part back known.args.marked known.args.rest.now known.args.state
+        rest_is knows)
+
+pub pieces-run-returns-clause-runs {𝓁} : pieces-run-returns-clause-runs-goal {𝓁}
+pieces-run-returns-clause-runs g known before part back scalars rest_is after_is knows =
+    at_the_end g.RULES known.args.is_extended before part back known.args.marked known.on.rest.now known.on.state
+      known.on.marked (known.on.invariant.1 before part back scalars rest_is after_is knows) scalars
+      (omega only (known.on-test.is, known.len.ensures.value, after_is))
+
+pub pieces-run-returns-then-judge-clause-runs {𝓁} : pieces-run-returns-then-judge-clause-runs-goal {𝓁}
+pieces-run-returns-then-judge-clause-runs g known before part back scalars rest_is after_is knows =
+    stops_there g.RULES known.args.is_extended before part back known.args.marked known.on.rest.now known.on.state
+      known.on.marked (known.on.invariant.1 before part back scalars rest_is after_is knows) scalars
+      (omega only (known.on-test.is, known.len.ensures.value, after_is))
+      known.in-Some.field-0 known.as_str-later.result.now (read_first known.chars-chars.ensures.same known.next-c.ensures.value.lower known.in-Some.is
+        known.as_str-later.ensures.value)
+      known.row-row.result known.step-step.result known.row-row.ensures.value known.step-step.ensures.value
+      known.judge.result known.judge.ensures.value known.if-judge.is
+
+pub pieces-run-on-preserved {𝓁} : pieces-run-on-preserved-goal {𝓁}
+pieces-run-on-preserved g known =
+    (omega only known.state.is,
+    λ before part back scalars rest_is after_is knows.
+      goes_on g.RULES known.args.is_extended before part back known.args.marked known.on.rest.now known.on.state
+        known.on.marked (known.on.invariant.1 before part back scalars rest_is after_is knows) scalars
+        (omega only (known.on-test.is, known.len.ensures.value, after_is))
+        known.in-Some.field-0 known.as_str-later.result.now (read_first known.chars-chars.ensures.same known.next-c.ensures.value.lower known.in-Some.is
+        known.as_str-later.ensures.value)
+        known.row-row.result known.step-step.result known.row-row.ensures.value known.step-step.ensures.value
+        known.judge.result known.judge.ensures.value known.if-judge.is
+        known.state.result known.state.is known.after-if-marked.value (
+          elim known.after-if-marked.branch [
+            inl way ↦
+              elim way.after-if-marked-2.branch [
+                inl was ↦ way.value-is ∙ sym (ap (λ it. it || marks g.RULES known.in-Some.field-0) was.if-marked.is)
+              | inr now ↦
+                  way.value-is
+                  ∙ sym ((λ i. now.if-marked.is i || (sym (now.is_marked.ensures.value known.in-Some.field-0 known.row-row.ensures.value) ∙ now.if-is_marked.is) i))
+              ]
+          | inr way ↦
+              way.value-is
+              ∙ sym ((λ i. way.if-marked.is i || (sym (way.is_marked.ensures.value known.in-Some.field-0 known.row-row.ensures.value) ∙ way.if-is_marked.is) i))
+          ]))
